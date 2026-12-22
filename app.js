@@ -148,6 +148,60 @@ const route = [
   ['零件图读图', '限时找基准、剖法、孔数、材料与技术要求。', '50.1 50.2 51.1 51.2 52 53.1 53.2'],
   ['装配图和拆画', '辨认件号，从相邻件中分离一个零件，补齐缺失轮廓。', '54 55 57 58.1 58.2 58.3 60.1 60.2'],
 ]
+// Store viewport preferences separately from v1 progress, notes and strokes.
+const views = new Map(),
+  pendingViews = new Set()
+let saveLater
+function readView(id) {
+  if (!views.has(id)) {
+    try {
+      const v = JSON.parse(localStorage.getItem(key + '.view.' + id))
+      if (v) views.set(id, v)
+    } catch {}
+  }
+  return views.get(id)
+}
+function flushViews() {
+  for (const id of pendingViews) {
+    try {
+      localStorage.setItem(key + '.view.' + id, JSON.stringify(views.get(id)))
+    } catch {}
+  }
+  pendingViews.clear()
+}
+function saveView(id, v) {
+  views.set(id, v)
+  pendingViews.add(id)
+  clearTimeout(saveLater)
+  saveLater = setTimeout(flushViews, 200)
+}
+window.addEventListener('pagehide', flushViews)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushViews()
+})
+const solidModes = (i) =>
+  [viewer?.models[i.id] && 'model', i.book?.solid && i.book.image && 'book'].filter(Boolean)
+function spatialMode() {
+  const available = solidModes(q),
+    saved = readView('space.' + q.id)
+  return available.includes(saved) ? saved : available[0]
+}
+const filterNames = {
+  new: '未学',
+  doing: '学习中',
+  mastered: '已掌握',
+  hot: '考试关联 · 三星及以上',
+  fav: '收藏',
+  wrong: '错题',
+  watch: '待核与提示',
+  model: '可旋转模型',
+  guide: '详细讲义',
+}
+function normalNumber(value) {
+  const clean = value.normalize('NFKC').toLowerCase().replace(/\s/g, '')
+  const m = clean.match(/^第?(\d+)页(?:第?(\d+(?:\.\d+)*)题?)?$/)
+  return m ? m[1] + (m[2] ? '.' + m[2] : '') : clean.replace(/^p(?=\d)/, '')
+}
 const results = () => {
   let a = group
     ? group.map(get).filter(Boolean)
@@ -166,18 +220,21 @@ const results = () => {
             guide: i.guide,
           }[filter],
       )
-  if (search)
-    a = a.filter((i) =>
-      [i.id, i.title, i.task, chapters[i.ch - 1][0]]
-        .join(' ')
-        .toLowerCase()
-        .includes(
-          search
-            .trim()
-            .toLowerCase()
-            .replace(/^p(?=\d)/, ''),
-        ),
-    )
+  if (search.trim()) {
+    const token = normalNumber(search)
+    if (/^\d+(?:\.\d+)*[ab]?$/.test(token)) {
+      a = get(token)
+        ? a.filter((i) => i.id === token)
+        : a.filter((i) => i.id.startsWith(token + '.') || i.id.match(/^\d+/)[0] === token)
+    } else
+      a = a.filter((i) =>
+        [i.id, i.title, i.task, chapters[i.ch - 1][0]]
+          .join('')
+          .toLowerCase()
+          .replace(/\s/g, '')
+          .includes(token),
+      )
+  }
   return sort === 'stars' ? [...a].sort((a, b) => b.stars - a.stars) : a
 }
 function filters() {
@@ -193,7 +250,7 @@ function filters() {
         )
         .join(
           '',
-        )}</div><div class="row">${group || filter || search ? B('reset', '全部题目', 'left', 'mini') : '<b class="catalogTitle">题目目录</b>'}<span id="count" class="minor"></span><select id="sort" aria-label="排序"><option value="ch">${group ? '路线顺序' : '默认顺序'}</option><option value="stars" ${sort === 'stars' ? 'selected' : ''}>关联度 ↓</option></select></div>`
+        )}</div><div class="row"><b class="catalogTitle">题目目录</b><span id="count" class="minor"></span><select id="sort" aria-label="排序"><option value="ch">${group ? '路线顺序' : '默认顺序'}</option><option value="stars" ${sort === 'stars' ? 'selected' : ''}>关联度 ↓</option></select></div>`
 }
 function qrow(i, rank = false) {
   const prev = items[items.indexOf(i) - 1]
@@ -222,6 +279,7 @@ function catalog(scroll = false) {
   }
   const a = results()
   $('#count').textContent = a.length + ' 项'
+  syncRange()
   $('#catalog').innerHTML = !a.length
     ? `<div class="empty">没有符合的条目。${B('reset', '清除筛选')}</div>`
     : sort !== 'ch' || group || search || filter
@@ -278,9 +336,24 @@ function jump(delta) {
   }
   let a = results(),
     k = a.indexOf(q)
+  if (a.length < 2) return
   if (a.length) go(a[k < 0 ? 0 : (k + delta + a.length) % a.length].id)
 }
 function setmode(m) {
+  if (m === 'book') {
+    if (solidModes(q).includes(mode)) return
+    m = spatialMode()
+    if (!m) return
+  } else if (m === 'solid') m = 'book'
+  if ((m === 'model' || m === 'book') && !solidModes(q).includes(m)) return
+  if (
+    (m === 'drawing' && !q.book.drawingImage) ||
+    (m === 'guide' && !q.guide) ||
+    (m === 'steps' && !q.steps.length)
+  )
+    return
+  if (mode === m && !blank && idx === 0 && tab === 'learn') return
+  if (m === 'model' || m === 'book') saveView('space.' + q.id, m)
   blank = false
   mode = m
   idx = 0
@@ -305,6 +378,28 @@ function render(scroll = false) {
   foot()
   clock()
 }
+function syncRange() {
+  if (mock || activeExam) return
+  const list = results()
+  for (const el of $$('[data-go="next"],[data-go="prev"],[data-go="random"]')) el.disabled = list.length < 2
+  const label = [
+    group ? '速通路线' : filterNames[filter],
+    search.trim() && '搜索 “' + esc(search.trim()) + '”',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const bar = $('#activeRange')
+  if (bar)
+    bar.innerHTML = label
+      ? `<div class="queryBar"><span>${label} · ${list.length} 项${list.includes(q) ? '' : ' · 当前题不在范围内'}</span>${B('reset', '退出筛选', 'x', 'mini')}</div>`
+      : ''
+  $('#scope')?.remove()
+  if (label)
+    $('#filters').insertAdjacentHTML(
+      'beforeend',
+      `<div id="scope"><span>${label}</span>${B('reset', '清除', 'x', 'mini', '退出筛选')}</div>`,
+    )
+}
 function head() {
   const e = activeExam
   $$('nav button').forEach((b) =>
@@ -312,12 +407,13 @@ function head() {
   )
   $('#topic').innerHTML =
     `<div class="row"><div><div class="minor">${e ? (mock ? '模拟 · 第 ' + (mock.ids.indexOf(e.id) + 1) + ' 题' : paper(e.paper).name + ' · 第 ' + e.no + ' 题') + '　/　' + e.points + ' 分' : '第 ' + String(q.ch).padStart(2, '0') + ' 讲　/　' + chapters[q.ch - 1][0] + '　/　第 ' + q.id.split('.')[0].replace(/[ab]/, '') + ' 页'}</div><h1>${e ? e.title : '<span class="itemId">' + q.id + '</span>' + q.title}</h1></div><div class="flex">${e ? (mock ? '<div class="mocktime" id="mocktime"></div>' : B('papers', '换题', 'list')) : B('fav', '', 'heart', rec(q.id).fav ? 'on' : '', '收藏 F') + B('random', '', 'shuffle', '', '随机抽题 R') + B('timer', '', 'timer', '', '限时练习')}${B('print', '', 'print', '', '打印题面')}</div></div>`
+  if (!e) $('#topic').insertAdjacentHTML('beforeend', '<div id="activeRange"></div>')
   $('#modes').innerHTML = e
     ? B(mock ? 'finish' : 'return', mock ? '交卷' : '返回作业', mock ? 'check' : 'left') +
       `<div class="spacer"></div>${B('panel', mock ? '答题卡' : '关联作业', 'list', 'mobile')}`
     : [
         ['q', '原题', 'file'],
-        ['book', '立体理解', 'cube'],
+        ...(solidModes(q).length ? [['book', '立体理解', 'cube']] : []),
         ['steps', '逐步讲解', 'layers'],
         ['answer', '老师答案', 'eye'],
       ]
@@ -327,7 +423,8 @@ function head() {
             n,
             i,
             k === mode ||
-              (k === 'book' && ['model', 'drawing'].includes(mode)) ||
+              (k === 'book' && mode === 'model') ||
+              (k === 'answer' && mode === 'drawing') ||
               (k === 'steps' && mode === 'guide')
               ? 'sel'
               : '',
@@ -347,6 +444,7 @@ function foot() {
       : `<select id="state" aria-label="学习状态" class="${['', '', 'mastered', 'redo'][state(q.id)]}">${tags.map((t, i) => `<option value="${i}" ${i === state(q.id) ? 'selected' : ''}>${t}</option>`).join('')}</select>${B('wrong', state(q.id) === 3 ? '已入错题' : '需重做', 'redo', 'smhide ' + (state(q.id) === 3 ? 'on' : ''))}${B('master', state(q.id) === 2 ? '已掌握' : '掌握了', 'check', state(q.id) === 2 ? 'on' : 'outline')}`) +
     '<div class="spacer"></div>' +
     B('next', '下一题', 'next', 'primary', '下一题 →')
+  syncRange()
 }
 
 function sectionNav(i, max, prefix = 'step') {
@@ -410,7 +508,7 @@ function coach() {
       let info = g.slides[slide]
       html = `<div class="sub">随题图解 · 第 ${g.start + slide} 页</div>${detail(info[1], info[2])}${sectionNav(slide, g.slides.length, 'slide')}<div class="sep"></div><p class="minor">来自本地逐步图解，原页题号可能有偏移。几何与尺寸以老师图为准。</p>${file(g.file + '#page=' + (g.start + slide), g.title)}${q.id === '33.4' ? file('ref/bend.pdf', '弯管局部视图单独讲解') : ''}`
     } else if (['model', 'book', 'drawing'].includes(mode)) {
-      html = `<div class="heading">${mode === 'model' ? '交互实体' : '版本对照'}</div>${mode === 'model' ? '<div class="note"><p>' + esc(model) + '</p></div><p>试着对准主视，找一条棱或一个孔。再切俯视、左视，追踪同一处怎样改变。</p>' : ''}${detail(b.confirmed ? '几何依据' : '尚待核对', b.note || '暂缺可靠匹配。')}<div class="minor">${b.page ? '购买版 PDF 第 ' + b.page + ' 页' : ''}${['assembly', 'context'].includes(b.kind) ? ' · 装配整体参考，非独立零件模型' : ''}</div><div class="library shortcuts">${model ? B('mode:model', '交互模型', 'cube', 'link') : ''}${b.solid ? B('mode:book', '购买版实体图', 'layers', 'outline') : ''}${b.drawingImage ? B('mode:drawing', '购买版答案', 'file', 'outline') : ''}</div>${!model ? '<p class="minor">本题暂无独立可旋转模型。未确认的空间关系请对照原图。</p>' : ''}${detail('从哪里开始看', q.steps[0][1])}`
+      html = `<div class="heading">${mode === 'model' ? '交互实体' : '版本对照'}</div>${mode === 'model' ? '<div class="note"><p>' + esc(model) + '</p></div><p>试着对准主视，找一条棱或一个孔。再切俯视、左视，追踪同一处怎样改变。</p>' : ''}${detail(b.confirmed ? '几何依据' : '尚待核对', b.note || '暂缺可靠匹配。')}<div class="minor">${b.page ? '购买版 PDF 第 ' + b.page + ' 页' : ''}${['assembly', 'context'].includes(b.kind) ? ' · 装配整体参考，非独立零件模型' : ''}</div><div class="library shortcuts">${model ? B('mode:model', '交互模型', 'cube', 'link') : ''}${b.solid ? B('mode:solid', '购买版实体图', 'layers', 'outline') : ''}${b.drawingImage ? B('mode:drawing', '购买版答案', 'file', 'outline') : ''}</div>${!model ? '<p class="minor">本题暂无独立可旋转模型。未确认的空间关系请对照原图。</p>' : ''}${detail('从哪里开始看', q.steps[0][1])}`
     } else if (mode === 'answer') {
       html = `<div class="heading">对照订正</div><p class="minor">${q.src} · ${q.size.join(' × ')} px</p>${q.warning ? '<div class="attention"><b>核对提示</b><p>' + q.warning + '</p></div>' : ''}${detail('最后一步', q.steps.at(-1)[1])}${B('step:0', '回看分步过程', 'layers', 'outline full')}${file(q.answer, '单独打开老师原图')}`
     }
@@ -449,12 +547,40 @@ let zoom = 1,
   touches = new Map(),
   pinch,
   visiblePath
-function transform() {
+const statusBox = document.createElement('div')
+statusBox.id = 'sceneStatus'
+statusBox.hidden = true
+statusBox.setAttribute('role', 'status')
+vp.append(statusBox)
+function message(text, retry = false) {
+  currentInk = null
+  visiblePath = null
+  sheet.hidden = true
+  sheet.innerHTML = ''
+  sheet.style.cssText = ''
+  $('#tools').innerHTML = document.body.classList.contains('focus') ? B('full', '退出全屏', 'full') : ''
+  statusBox.hidden = false
+  statusBox.innerHTML =
+    '<div class="form">' +
+    esc(text) +
+    '</div>' +
+    (retry ? B('retry', '重新加载', 'redo', 'link') : B('mode:q', '返回题面', 'left', 'outline'))
+  vp.style.cursor = 'default'
+}
+function transform(restore = false) {
+  if (!visiblePath || !currentInk || !vp.clientWidth || !vp.clientHeight) return
+  const saved = restore && readView(visiblePath)
+  if (saved) zoom = saved.zoom
   scale = Math.min((vp.clientWidth - 24) / W, (vp.clientHeight - 20) / H) * zoom
+  if (saved) {
+    tx = saved.x * W * scale
+    ty = saved.y * H * scale
+  }
+  if (!restore) saveView(visiblePath, { zoom, x: tx / (W * scale), y: ty / (H * scale) })
   sheet.style.transform = `translate(${(vp.clientWidth - scale * W) / 2 + tx}px,${(vp.clientHeight - scale * H) / 2 + ty}px) scale(${scale})`
   if ($('#zoom')) $('#zoom').textContent = Math.round(zoom * 100) + '%'
 }
-new ResizeObserver(() => transform()).observe(vp)
+new ResizeObserver(() => transform(true)).observe(vp)
 function mag(z, cx = vp.clientWidth / 2, cy = vp.clientHeight / 2) {
   z = Math.max(0.5, Math.min(12, z))
   tx = (tx * z) / zoom + (cx - vp.clientWidth / 2) * (1 - z / zoom)
@@ -551,15 +677,21 @@ function tools() {
     icon('full', 'full', '全屏 F11 / Esc') +
     (!activeExam && mode === 'q' && !blank ? B('blank', '方格纸', '', 'mini link') : '')
   vp.style.cursor = drawing ? 'crosshair' : 'grab'
-  transform()
+  transform(true)
 }
-async function stage(keep = false) {
+async function stage() {
   dispose?.()
   dispose = null
   let id = ++epoch
   vp.querySelector('#sheetModel')?.remove()
   sheet.innerHTML = ''
-  sheet.style.display = ''
+  sheet.hidden = false
+  sheet.style.cssText = ''
+  statusBox.hidden = true
+  statusBox.replaceChildren()
+  visiblePath = null
+  freehand = []
+  $('#tools').replaceChildren()
   touches.clear()
   currentInk = null
   vp.classList.remove('loading')
@@ -593,7 +725,7 @@ async function stage(keep = false) {
     let has = viewer?.models[q.id]
     ctxHtml =
       (has ? B('mode:model', '旋转模型', 'cube', mode === 'model' ? 'on' : 'outline') : '') +
-      (b.solid ? B('mode:book', '实体示意', '', '' + (mode === 'book' ? 'on' : 'outline')) : '') +
+      (b.solid ? B('mode:solid', '实体示意', '', '' + (mode === 'book' ? 'on' : 'outline')) : '') +
       (b.drawingImage
         ? B(
             'mode:drawing',
@@ -601,17 +733,29 @@ async function stage(keep = false) {
             '',
             mode === 'drawing' ? 'on' : 'outline',
           )
-        : '')
+        : '') +
+      (mode === 'drawing' ? B('mode:answer', '返回教师答案', 'left', 'outline') : '')
     if (mode === 'model' && has) {
       ctx.innerHTML = ctxHtml
       sheet.style.display = 'none'
       $('#tools').innerHTML = B('full', '全屏', 'full')
       vp.insertAdjacentHTML('beforeend', '<div id="sheetModel"></div>')
       try {
-        dispose = viewer.mount($('#sheetModel'), q.id)
+        const viewId = 'camera.' + q.id
+        dispose = viewer.mount(
+          $('#sheetModel'),
+          q.id,
+          readView(viewId),
+          (v) => saveView(viewId, v),
+          () => {
+            if (id !== epoch) return
+            vp.querySelector('#sheetModel')?.remove()
+            message('三维模型加载失败。请检查网络和浏览器的 WebGL 支持。', true)
+          },
+        )
       } catch {
-        toast('模型未能加载，请查看静态参考。')
-        setmode('book')
+        vp.querySelector('#sheetModel')?.remove()
+        message('当前设备无法载入模型。请检查 WebGL 支持。', true)
       }
       return
     }
@@ -629,7 +773,8 @@ async function stage(keep = false) {
     ctxHtml =
       B('toggleInk', showInk ? '隐藏笔迹' : '叠加笔迹', 'eye', 'outline') +
       (q.warning ? B('warning', '核对提示', '', 'tag warm') : '') +
-      ' 老师原图'
+      ' 教师原图' +
+      (b.drawingImage ? B('mode:drawing', b.confirmed ? '参考答案' : '待核参考', 'file', 'outline') : '')
     if (q.type === 'photo' || q.question.startsWith('book/')) inkKey += '-answer'
   } else if (q.type !== 'separate') {
     ctxHtml =
@@ -651,12 +796,7 @@ async function stage(keep = false) {
   if (!e && mode === 'steps') ctxHtml += '<div class="microstep">' + q.steps[step][1] + '</div>'
   if (!mock && db.end) ctxHtml += '<b id="timer" class="timer"></b>' + B('stopTimer', '结束计时')
   ctx.innerHTML = ctxHtml
-  if (!src) {
-    $('#tools').innerHTML = ''
-    sheet.style.cssText = 'position:static;padding:26px;text-align:center;'
-    sheet.innerHTML = `<div class="form">暂缺可确认的立体图。${b.note || ''}</div>${B('mode:q', '返回题面', '', 'outline')}`
-    return
-  }
+  if (!src) return message('本题暂无可用图纸。')
   const frame = !e && mode === 'steps' && staged(q.id) && step
   const markup =
     (frame && /^4[45]\./.test(q.id) ? '<img src="' + q.question + '">' : '') +
@@ -672,10 +812,7 @@ async function stage(keep = false) {
   }
   const failed = () => {
     stop()
-    if (id === epoch) {
-      sheet.style.cssText = 'position:static;text-align:center;padding:30px'
-      sheet.innerHTML = '<p>图纸加载失败，请检查网络。</p>' + B('retry', '重新加载', 'redo', 'link')
-    }
+    if (id === epoch) message('图纸加载失败，请检查网络后重试。', true)
   }
   try {
     const resources = [
@@ -707,10 +844,14 @@ async function stage(keep = false) {
     if (!frame) sheet.append(img)
     if (overlay) sheet.insertAdjacentHTML('beforeend', overlay)
     if (!e && mode === 'q' && q.type === 'rebuild' && !blank && q.question.startsWith('book/')) inkKey = src
+    if (!e && idx && q.extra && mode === 'q' && !blank) inkKey = src
+    if (!e && src === q.answer && q.type !== 'photo' && !q.question.startsWith('book/')) inkKey = q.id
     currentInk = inkKey
+    visiblePath = 'paper.' + q.id + '.' + inkKey + '.' + W + 'x' + H
     sheet.insertAdjacentHTML('beforeend', `<svg id="sketch" viewBox="0 0 ${W} ${H}"></svg>`)
     paint()
-    if (!keep) fit()
+    if (readView(visiblePath)) transform(true)
+    else fit()
     tools()
   }
   img.onerror = failed
@@ -926,7 +1067,7 @@ function clock() {
     if (now >= db.end) {
       delete db.end
       save()
-      stage(true)
+      stage()
       popup(
         '练习时间到',
         '<p>先检查孔口、切线和视图对应，再核对原图。</p>' +
@@ -1009,11 +1150,13 @@ function stepTo(n, slideMode = false) {
   if (mode !== target) setmode(target)
   else {
     coach()
-    stage(true)
+    stage()
   }
   if (innerWidth <= 920) document.body.classList.remove('coachopen')
 }
 function action(a, k, el) {
+  if (!currentInk && ['draw', 'undo', 'clear', 'erase', 'plus', 'minus', 'fit'].includes(a)) return
+
   if (a === 'close') {
     $('#dlg').close()
     return
@@ -1090,17 +1233,8 @@ function action(a, k, el) {
       go(items.find((i) => i.ch === +k).id)
       break
     case 'mode':
-      blank = false
       document.body.classList.remove('coachopen')
-      setmode(
-        k === 'book' &&
-          viewer?.models[q.id] &&
-          mode !== 'model' &&
-          mode !== 'drawing' &&
-          el?.closest('#modes')
-          ? 'model'
-          : k,
-      )
+      setmode(k)
       break
     case 'tab':
       tab = k
@@ -1246,7 +1380,7 @@ function action(a, k, el) {
     case 'stopTimer':
       delete db.end
       save()
-      stage(true)
+      stage()
       break
     case 'blank':
       blank = !blank
@@ -1285,11 +1419,11 @@ function action(a, k, el) {
       break
     case 'toggleInk':
       showInk = !showInk
-      stage(true)
+      stage()
       break
     case 'full':
       document.body.classList.toggle('focus')
-      fit()
+      transform(true)
       break
     case 'print':
       if (!activeExam && (filter || search || group) && results().length > 1) {
@@ -1412,6 +1546,14 @@ document.addEventListener('change', (e) => {
   if (t.id === 'inkcolor') color = t.value
 })
 document.onkeydown = (e) => {
+  if (e.target.id === 'search' && !e.isComposing) {
+    if (e.key === 'Enter' && results().length === 1) {
+      e.preventDefault()
+      go(results()[0].id)
+    }
+    if (e.key === 'Escape') reset()
+    return
+  }
   if ($('#dlg').open || e.target.closest('input,select,textarea,[contenteditable]')) return
   if (e.key === 'Escape') {
     hidePanel()
@@ -1435,7 +1577,7 @@ document.onkeydown = (e) => {
           0: 'fit',
           1: 'mode:q',
           2: 'mode:book',
-          3: 'step:0',
+          3: 'mode:steps',
           4: 'mode:answer',
           a: 'mode:' + (mode === 'answer' ? 'q' : 'answer'),
           ' ': 'mode:' + (mode === 'answer' ? 'q' : 'answer'),

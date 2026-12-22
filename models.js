@@ -123,7 +123,7 @@ function release(r) {
   } else r.dispose()
 }
 
-export function mount(container, id) {
+export function mount(container, id, saved, onChange, onError) {
   const def = spec[id]
   if (!def) return () => {}
   const root = document.createElement('div')
@@ -282,7 +282,25 @@ export function mount(container, id) {
         clip.setFromNormalAndCoplanarPoint(normal, place)
         if (!cut) clip.constant = 8
       }
+      function persist() {
+        const state = {
+          position: camera.position.toArray(),
+          target: controls.target.toArray(),
+          zoom: camera.zoom,
+          view,
+          alpha,
+          cut,
+          slice,
+          sign,
+          axis,
+          pct,
+          framing,
+          aspect: camera.right / camera.top,
+        }
+        onChange?.(state)
+      }
       function render() {
+        persist()
         raf = 0
         if (stopped || body.clientWidth === 0 || body.clientHeight === 0) return
         renderer.clear(true, true, true)
@@ -310,7 +328,7 @@ export function mount(container, id) {
         if (!w || !h) return
         renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
         renderer.setSize(w, h, false)
-        fitCamera(w / h)
+        fitCamera(w / h, !view && !slice && Math.abs(camera.right / camera.top - w / h) < 0.0001)
       }
       function fitCamera(aspect, enlargeOnly = false) {
         const rect = dimensions.clone()
@@ -484,6 +502,7 @@ export function mount(container, id) {
       const resizeObserver = new ResizeObserver(resize)
       resizeObserver.observe(body)
       cleanup = () => {
+        persist()
         resizeObserver.disconnect()
         cancelAnimationFrame(raf)
         controls.dispose()
@@ -491,13 +510,28 @@ export function mount(container, id) {
           part.dispose()
         release(renderer)
       }
-      look('iso')
+      if (saved?.position?.length === 3 && saved?.target?.length === 3) {
+        ;({ cut, alpha, slice, sign, axis, pct, view, framing } = saved)
+        controls.target.fromArray(saved.target)
+        camera.position.fromArray(saved.position)
+        camera.zoom = saved.zoom
+        camera.right = camera.top * saved.aspect
+        camera.left = -camera.right
+        camera.lookAt(controls.target)
+        controls.update()
+        refresh()
+        resize()
+      } else look('iso')
     })
     .catch((e) => {
       if (stopped) return
       console.warn('三维查看器', e.message)
       cleanup()
       cleanup = () => {}
+      if (onError) {
+        onError()
+        return
+      }
       root.innerHTML =
         '<style>' +
         css +
