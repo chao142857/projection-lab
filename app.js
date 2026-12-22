@@ -1,3 +1,4 @@
+import { normalized, guideCrop } from './lessons.js'
 import { library } from './main.js'
 import { privateBuild, resolveURL, openDocument } from './library.js'
 import { staged, reveal, specific } from './overlays.js'
@@ -52,10 +53,10 @@ const esc = (v) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
 const tags = ['未学', '学习中', '已掌握', '需重做'],
-  types = { separate: '独立练习', copy: '照图复画', photo: '原题照片', rebuild: '重构练习' },
+  types = { separate: '独立练习', copy: '照图复画', photo: '原始题图', rebuild: '重构练习' },
   stars = (n) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`,
   meaning = ['', '暂未发现直接关联', '前置知识', '考法相同', '同结构变式', '原图或高度一致']
-const data = library.data,
+const data = normalized(library.data),
   { items, chapters, exams, refs } = data,
   { papers, questions, links } = exams
 let viewer
@@ -415,7 +416,7 @@ function head() {
         ['q', '原题', 'file'],
         ...(solidModes(q).length ? [['book', '立体理解', 'cube']] : []),
         ['steps', '逐步讲解', 'layers'],
-        ['answer', '老师答案', 'eye'],
+        ['answer', '教师答案', 'eye'],
       ]
         .map(([k, n, i]) =>
           B(
@@ -448,13 +449,13 @@ function foot() {
 }
 
 function sectionNav(i, max, prefix = 'step') {
-  return `<div class="row">${B(prefix + ':' + (i - 1), '', 'left', 'outline', '上一步', i ? '' : 'disabled')}<small>${i + 1} / ${max}</small>${B(prefix + ':' + (i + 1), i === max - 1 ? '核对答案' : '下一步', i === max - 1 ? 'eye' : 'next', 'primary')}</div>`
+  return `<div class="row lessonNav" aria-label="切换讲解步骤">${B(prefix + ':' + (i - 1), '', 'left', 'outline', '上一步', i ? '' : 'disabled')}<small>${i + 1} / ${max}</small>${B(prefix + ':' + (i + 1), i === max - 1 ? '核对答案' : '下一步', i === max - 1 ? 'eye' : 'next', 'primary')}</div>`
 }
 function refCard(i) {
   const c = chapters[i.ch - 1],
     toc = refs.toc.filter(([n]) => n.startsWith(i.ch + '-')),
     slides = refs.pps.filter((v) => v.name.startsWith(String(i.ch).padStart(2, '0')))
-  return `<div class="sub">第 ${i.ch} 讲 · ${c[0]}</div>${detail(c[1], c[2])}${detail('作图规则', c[3])}<div class="note"><b>记忆要点</b><p>${c[4]}</p></div><h3>教材 · 第 7 版</h3>${toc.map(([n, p]) => file('ref/text.pdf#page=' + p, n)).join('')}${slides.length ? '<h3>老师课件</h3><small>本地静态版，动画步骤可能重叠</small>' + slides.map((s) => file(s.file, s.name + ' · ' + s.pages + ' 页')).join('') : ''}`
+  return `<div class="sub">第 ${i.ch} 讲 · ${c[0]}</div>${detail(c[1], c[2])}${detail('作图规则', c[3])}<div class="note"><b>记忆要点</b><p>${c[4]}</p></div><h3>教材 · 第 7 版</h3>${toc.map(([n, p]) => file('ref/text.pdf#page=' + p, n)).join('')}${slides.length ? '<h3>课程课件</h3><small>本地静态版，动画步骤可能重叠</small>' + slides.map((s) => file(s.file, s.name + ' · ' + s.pages + ' 页')).join('') : ''}`
 }
 function related(e) {
   return `<div class="sub">${paper(e.paper).name} · 第 ${e.no} 题</div>${detail('题目要求', e.task)}${
@@ -475,6 +476,18 @@ function linkCard(x) {
     p = paper(e.paper)
   return `<div class="examcard"><div class="minor">${p.name}</div><b>第 ${e.no} 题 · ${e.points} 分</b><div>${stars(x.stars)} <span class="minor">${meaning[x.stars]}</span></div>${detail('作业与试卷的变化', x.diff) + detail('还需补练', x.extra)}${B('exam:' + x.exam, p.hasAnswers ? '查看原图（含解答）' : '查看试卷原图', 'file', 'link full')}</div>`
 }
+function lessonKind(q) {
+  if (staged(q.id)) return '答案分区展示'
+  if (q.layer) return '逐步文字 · 图层辅助'
+  return '逐步文字'
+}
+function guideLabel(g) {
+  return g.file === 'ref/g2.pdf' ? '取尺图解' : '逐线图解'
+}
+function guideBody(g) {
+  const info = g.slides[slide]
+  return `<div class="readCopy"><h3>${esc(info.title)}</h3>${info.parts.map(([label, text]) => `<p><b>${label}</b>${esc(text)}</p>`).join('')}</div>`
+}
 function coach() {
   const h = $('#coach'),
     e = activeExam,
@@ -493,24 +506,25 @@ function coach() {
     const model = viewer?.models[q.id]
     if (mode === 'q') {
       const usePreview = model && q.ch !== 6 && q.task.length < 65
-      html = `<div class="brief"><div><div class="purpose"><span class="goal">${ic('fit')}</span>本题任务</div><p>${q.task}</p>${q.type === 'separate' ? '' : '<span class="kind">' + types[q.type] + '</span>'}</div>${usePreview ? '<button data-go="mode:model" title="打开交互实体" aria-label="打开交互实体"><canvas width="340" height="300" id="thumb"></canvas></button>' : ''}</div>${q.type === 'rebuild' ? '<p class="minor">依据现有图样重构。若缺少尺寸，以练习结构和投影为主。</p>' : ''}<div class="row stageHeading"><b>解题步骤</b><small>共 ${q.steps.length} 步</small></div><div class="steps">${q.steps.map(([t], i) => `<button class="step" data-go="step:${i}"><span class="numbers">${i + 1}</span>${t}<div class="spacer"></div>${ic('right')}</button>`).join('')}</div>${B('step:0', '开始逐步讲解', 'next', 'primary full learnStart')}`
-      if (model || g)
-        html += `<div class="library shortcuts">${model ? B('mode:model', '旋转模型', 'cube', 'link') : ''}${g ? B('mode:guide', g.slides.length + ' 页图解', 'book', 'link') : ''}</div>`
+      html = `<div class="brief"><div><div class="purpose"><span class="goal">${ic('fit')}</span>本题任务</div><p>${q.task}</p>${q.type === 'separate' ? '' : '<span class="kind">' + types[q.type] + '</span>'}</div>${usePreview ? '<div class="partThumb"><canvas width="340" height="300" id="thumb"></canvas></div>' : ''}</div>${q.type === 'rebuild' ? '<p class="minor">依据现有图样重构。若缺少尺寸，以练习结构和投影为主。</p>' : ''}<div class="row stageHeading"><b>解题步骤</b><small>共 ${q.steps.length} 步</small></div><div class="steps">${q.steps.map(([t], i) => `<button class="step" data-go="step:${i}"><span class="numbers">${i + 1}</span>${t}<div class="spacer"></div>${ic('right')}</button>`).join('')}</div>${B('step:0', '开始' + lessonKind(q).split(' · ')[0], 'next', 'primary full learnStart')}`
+      if (g)
+        html += `<div class="library shortcuts">${B('mode:guide', guideLabel(g) + ' · ' + g.slides.length + ' 步', 'book', 'link')}</div>`
       html += `<div class="sep"></div><button class="row full" data-go="tab:links" style="padding:0"><b>往年卷关联</b>${stars(q.stars)}${ic('right')}</button><small>${meaning[q.stars]}${q.links.length ? ' · ' + q.links.length + ' 道卷题' : ''}</small>`
     } else if (mode === 'steps') {
-      html = `<div class="row"><b>逐步讲解</b>${g ? B('mode:guide', '详细图解', 'book', 'link mini') : ''}</div><div class="steps">${q.steps.map(([t, d], i) => `<button class="step ${step === i ? 'on' : ''}" data-go="step:${i}"><span class="numbers">${i + 1}</span>${t}</button>${step === i ? '<p style="margin:10px 3px 15px">' + d + '</p>' : ''}`).join('')}</div>${sectionNav(step, q.steps.length)}`
-      if (staged(q.id))
-        html += '<div class="minor">分步显示老师图中的相关视图区。视图边界以完整答案为准。</div>'
-      else if (q.layer)
-        html +=
-          '<div class="minor" style="margin-top:14px">蓝色为辅助定位，红色取自老师补线。分层仅用于观察，完整线型见老师答案。</div>'
+      const [title, body] = q.steps[step]
+      html = `<div class="sub">${lessonKind(q)}</div>${detail(title, body)}`
+      if (staged(q.id)) html += '<div class="minor">按视图区显示教师答案。各区内的图线同时出现。</div>'
+      else if (q.layer) html += '<div class="minor">图层用于辅助观察，完整线型见教师答案。</div>'
     } else if (mode === 'guide' && g) {
-      let info = g.slides[slide]
-      html = `<div class="sub">随题图解 · 第 ${g.start + slide} 页</div>${detail(info[1], info[2])}${sectionNav(slide, g.slides.length, 'slide')}<div class="sep"></div><p class="minor">来自本地逐步图解，原页题号可能有偏移。几何与尺寸以老师图为准。</p>${file(g.file + '#page=' + (g.start + slide), g.title)}${q.id === '33.4' ? file('ref/bend.pdf', '弯管局部视图单独讲解') : ''}`
-    } else if (['model', 'book', 'drawing'].includes(mode)) {
-      html = `<div class="heading">${mode === 'model' ? '交互实体' : '版本对照'}</div>${mode === 'model' ? '<div class="note"><p>' + esc(model) + '</p></div><p>试着对准主视，找一条棱或一个孔。再切俯视、左视，追踪同一处怎样改变。</p>' : ''}${detail(b.confirmed ? '几何依据' : '尚待核对', b.note || '暂缺可靠匹配。')}<div class="minor">${b.page ? '购买版 PDF 第 ' + b.page + ' 页' : ''}${['assembly', 'context'].includes(b.kind) ? ' · 装配整体参考，非独立零件模型' : ''}</div><div class="library shortcuts">${model ? B('mode:model', '交互模型', 'cube', 'link') : ''}${b.solid ? B('mode:solid', '购买版实体图', 'layers', 'outline') : ''}${b.drawingImage ? B('mode:drawing', '购买版答案', 'file', 'outline') : ''}</div>${!model ? '<p class="minor">本题暂无独立可旋转模型。未确认的空间关系请对照原图。</p>' : ''}${detail('从哪里开始看', q.steps[0][1])}`
+      const info = g.slides[slide]
+      html = `<div class="sub">${guideLabel(g)}</div>${guideBody(g)}<div class="sep"></div>${file(g.file + '#page=' + info.page, '完整讲义 · 第 ' + info.page + ' 页')}${q.id === '33.4' ? file('ref/bend.pdf', '弯管局部视图补充讲义') : ''}`
+    } else if (mode === 'model') {
+      html = `<div class="heading">${esc(library.models[q.id].title)}</div><div class="note"><p>${esc(model)}</p></div>${detail('剖切与断面', '滑杆只改变单个切平面。实体断面显示实际截到的材料，作图时还需按题目处理肋、孔和剖后可见线。')}<div class="minor">拖动旋转，滚轮或双指缩放。模型用于理解结构，请按图中标注取尺寸。</div>`
+    } else if (mode === 'book' || mode === 'drawing') {
+      const context = ['assembly', 'context'].includes(b.kind)
+      html = `<div class="sub">习题集答案 · PDF 第 ${mode === 'book' ? b.page : b.drawing} 页</div>${detail(b.confirmed ? (context ? '装配整体参照' : '图形对照') : '版本待核', b.note)}${detail('观察要点', q.steps[0][1])}`
     } else if (mode === 'answer') {
-      html = `<div class="heading">对照订正</div><p class="minor">${q.src} · ${q.size.join(' × ')} px</p>${q.warning ? '<div class="attention"><b>核对提示</b><p>' + q.warning + '</p></div>' : ''}${detail('最后一步', q.steps.at(-1)[1])}${B('step:0', '回看分步过程', 'layers', 'outline full')}${file(q.answer, '单独打开老师原图')}`
+      html = `<div class="heading">对照订正</div><p class="minor">${q.src} · ${q.size.join(' × ')} px</p>${q.warning ? '<div class="attention"><b>核对提示</b><p>' + q.warning + '</p></div>' : ''}${detail('最后一步', q.steps.at(-1)[1])}${B('step:0', '回看分步过程', 'layers', 'outline full')}${file(q.answer, '单独打开教师原图')}`
     }
     if (['steps', 'answer', 'guide'].includes(mode))
       html += `<div class="attention"><b>易错点</b><p>${q.trap}</p></div>`
@@ -546,7 +560,9 @@ let zoom = 1,
   freehand = [],
   touches = new Map(),
   pinch,
-  visiblePath
+  visiblePath,
+  originX = 0,
+  originY = 0
 const statusBox = document.createElement('div')
 statusBox.id = 'sceneStatus'
 statusBox.hidden = true
@@ -655,11 +671,12 @@ function tools() {
     line = '<i class="vline"></i>',
     drawing = draw !== 'move'
   $('#tools').innerHTML =
+    '<div class="toolGroup zoomGroup">' +
     icon('minus', 'minus', '缩小 −') +
     '<button data-go="fit" id="zoom" title="适应窗口">100%</button>' +
     icon('plus', 'plus', '放大 +') +
     icon('fit', 'fit', '还原视图 0', 'smhide') +
-    line +
+    '</div><div class="toolGroup pens">' +
     [
       ['move', '平移'],
       ['pen', '自由画笔 P'],
@@ -673,9 +690,10 @@ function tools() {
       : '') +
     icon('undo', 'undo', '撤销 ⌘Z') +
     icon('clear', 'clear', '清除本图笔迹') +
-    line +
+    '</div><div class="toolGroup extras">' +
     icon('full', 'full', '全屏 F11 / Esc') +
-    (!activeExam && mode === 'q' && !blank ? B('blank', '方格纸', '', 'mini link') : '')
+    (!activeExam && mode === 'q' && !blank ? B('blank', '方格纸', '', 'mini link') : '') +
+    '</div>'
   vp.style.cursor = drawing ? 'crosshair' : 'grab'
   transform(true)
 }
@@ -709,7 +727,7 @@ async function stage() {
   } else if (mode === 'steps') {
     ctxHtml =
       sectionNav(step, q.steps.length) +
-      `<b>${q.steps[step][0]}</b>${g ? B('mode:guide', '分步图解', 'book', 'link') : ''}`
+      `<span class="lessonFlag">${lessonKind(q)}</span>${g ? B('mode:guide', guideLabel(g), 'book', 'link') : ''}`
     if (staged(q.id) && step) {
       src = q.answer
       if (q.type === 'photo' || q.question.startsWith('book/')) inkKey = q.id + '-answer'
@@ -718,23 +736,21 @@ async function stage() {
       inkKey += '-answer'
     }
   } else if (mode === 'guide' && g) {
-    ctxHtml = sectionNav(slide, g.slides.length, 'slide') + B('mode:steps', '退出图解')
-    src = g.slides[slide][0]
+    ctxHtml =
+      sectionNav(slide, g.slides.length, 'slide') +
+      B('mode:steps', '返回步骤', 'left', 'outline') +
+      `<div class="readerInline">${guideBody(g)}</div>`
+    src = g.slides[slide].image
     inkKey = src
   } else if (mode === 'book' || mode === 'drawing' || mode === 'model') {
-    let has = viewer?.models[q.id]
+    const has = !!viewer?.models[q.id]
     ctxHtml =
-      (has ? B('mode:model', '旋转模型', 'cube', mode === 'model' ? 'on' : 'outline') : '') +
-      (b.solid ? B('mode:solid', '实体示意', '', '' + (mode === 'book' ? 'on' : 'outline')) : '') +
-      (b.drawingImage
-        ? B(
-            'mode:drawing',
-            b.confirmed ? '购版答案' : '待核参考',
-            '',
-            mode === 'drawing' ? 'on' : 'outline',
-          )
-        : '') +
-      (mode === 'drawing' ? B('mode:answer', '返回教师答案', 'left', 'outline') : '')
+      mode === 'drawing'
+        ? B('mode:answer', '返回教师答案', 'left', 'outline') + ' 习题集参考答案'
+        : has && b.solid
+          ? B('mode:model', '可旋转模型', 'cube', mode === 'model' ? 'on' : 'outline') +
+            B('mode:solid', '静态立体图', 'layers', mode === 'book' ? 'on' : 'outline')
+          : '<span class="resourceLabel">' + (has ? '可旋转模型' : '静态立体图') + '</span>'
     if (mode === 'model' && has) {
       ctx.innerHTML = ctxHtml
       sheet.style.display = 'none'
@@ -793,7 +809,8 @@ async function stage() {
       ctxHtml = '方格草稿 · 笔迹随题保存 ' + B('blank', '回到题图', 'left', 'outline')
     }
   }
-  if (!e && mode === 'steps') ctxHtml += '<div class="microstep">' + q.steps[step][1] + '</div>'
+  if (!e && mode === 'steps')
+    ctxHtml += '<div class="microstep"><b>' + q.steps[step][0] + '　</b>' + q.steps[step][1] + '</div>'
   if (!mock && db.end) ctxHtml += '<b id="timer" class="timer"></b>' + B('stopTimer', '结束计时')
   ctx.innerHTML = ctxHtml
   if (!src) return message('本题暂无可用图纸。')
@@ -841,14 +858,38 @@ async function stage() {
     W = img.naturalWidth
     H = img.naturalHeight
     sheet.style.cssText = `width:${W}px;height:${H}px`
-    if (!frame) sheet.append(img)
+    originX = originY = 0
+    if (!e && mode === 'guide') {
+      const crop = guideCrop(g.slides[slide], W, H)
+      const origW = W,
+        origH = H
+      originX = crop.x
+      originY = crop.y
+      W = crop.w
+      H = crop.h
+      sheet.style.cssText = `width:${W}px;height:${H}px`
+      img.className = 'lessonGraphic'
+      Object.assign(img.style, {
+        width: origW + 'px',
+        height: origH + 'px',
+        left: -originX + 'px',
+        top: -originY + 'px',
+      })
+      const frame = document.createElement('div')
+      frame.className = 'figureCrop'
+      frame.append(img)
+      sheet.append(frame)
+    } else if (!frame) sheet.append(img)
     if (overlay) sheet.insertAdjacentHTML('beforeend', overlay)
     if (!e && mode === 'q' && q.type === 'rebuild' && !blank && q.question.startsWith('book/')) inkKey = src
     if (!e && idx && q.extra && mode === 'q' && !blank) inkKey = src
     if (!e && src === q.answer && q.type !== 'photo' && !q.question.startsWith('book/')) inkKey = q.id
     currentInk = inkKey
     visiblePath = 'paper.' + q.id + '.' + inkKey + '.' + W + 'x' + H
-    sheet.insertAdjacentHTML('beforeend', `<svg id="sketch" viewBox="0 0 ${W} ${H}"></svg>`)
+    sheet.insertAdjacentHTML(
+      'beforeend',
+      `<svg id="sketch" viewBox="${originX} ${originY} ${W} ${H}"></svg>`,
+    )
     paint()
     if (readView(visiblePath)) transform(true)
     else fit()
@@ -885,7 +926,10 @@ function paint() {
 }
 function coords(e) {
   const r = sheet.getBoundingClientRect()
-  return [Math.round((e.clientX - r.left) / scale), Math.round((e.clientY - r.top) / scale)]
+  return [
+    originX + Math.round((e.clientX - r.left) / scale),
+    originY + Math.round((e.clientY - r.top) / scale),
+  ]
 }
 function pair() {
   let [[a, b], [c, d]] = [...touches.values()]
@@ -955,7 +999,7 @@ vp.addEventListener(
 function showRoute() {
   popup(
     '期末速通路线',
-    `<p>从你已经学到的相贯线起步。建议每天一个单元，已掌握的题会跳过。最后留一套 95 分钟整卷，按错题回查。</p>${B('group:all', '开始速通', 'next', 'primary full')}${route
+    `<p>从相贯线起步。建议每天一个单元，已掌握的题会跳过。最后留一套 95 分钟整卷，按错题回查。</p>${B('group:all', '开始速通', 'next', 'primary full')}${route
       .map(([name, goal, s], i) => {
         let ids = s.split(' '),
           a = ids.map(get)
@@ -989,7 +1033,7 @@ function paperList(k = 'a') {
   let p = paper(k)
   popup(
     '往年试卷 · 4 组 30 题',
-    `<div class="library">${papers.map((v) => B('papers:' + v.id, v.name, '', v.id === k ? 'on' : 'outline')).join('')}</div><div class="form"><p>${p.note}</p>${p.id === 'd' ? '<div class="flex wrap">' + [1, 2, 3, 4].map((n) => file('ref/paper-d-' + n + '.png', '截图 ' + n)).join('') + '</div>' : file('ref/paper-' + p.id + '.pdf', '查看完整原卷 PDF')}</div>${questions
+    `<div class="library">${papers.map((v) => B('papers:' + v.id, v.name, '', v.id === k ? 'on' : 'outline')).join('')}</div><div class="form"><p>${p.note}</p>${p.id === 'd' ? '<div class="flex wrap">' + [1, 2, 3, 4].map((n) => file('ref/paper-d-' + n + '.png', '题图 ' + n)).join('') + '</div>' : file('ref/paper-' + p.id + '.pdf', '查看完整原卷 PDF')}</div>${questions
       .filter((v) => v.paper === k)
       .map(
         (v) =>
@@ -997,7 +1041,7 @@ function paperList(k = 'a') {
       )
       .join(
         '',
-      )}${p.hasAnswers ? '<small>包含解答的照片仅用于订正，未纳入盲练。</small>' : B('start:' + k, '用本卷模考', 'timer', 'primary full')}<h3>关联度怎么读</h3>${[5, 4, 3, 2, 1].map((n) => `<div class="row">${stars(n)}<div>${meaning[n]}</div><small>${items.filter((a) => a.stars === n).length} 项</small></div>`).join('')}<p class="minor">按每个作业图项最高关联计。没有把重复照片或多条关联当作额外试题，也不代表命题概率。</p>`,
+      )}${p.hasAnswers ? '<small>含解答的卷图仅用于订正，未纳入盲练。</small>' : B('start:' + k, '用本卷模考', 'timer', 'primary full')}<h3>关联度怎么读</h3>${[5, 4, 3, 2, 1].map((n) => `<div class="row">${stars(n)}<div>${meaning[n]}</div><small>${items.filter((a) => a.stars === n).length} 项</small></div>`).join('')}<p class="minor">按每个作业图项最高关联计。没有把重复照片或多条关联当作额外试题，也不代表命题概率。</p>`,
   )
 }
 function mockDialog() {
@@ -1006,7 +1050,7 @@ function mockDialog() {
     `<p>100 分，建议准备铅笔和纸张。开考后隐藏解题与作业答案。交卷后可按原图和比对提示自评。计时使用绝对截止时间，刷新不暂停。</p><div class="note"><b>跨卷组题</b><p>沿用两份 A 卷的板块分值。剖视 20 分，投影、齿轮、螺纹和断面共 40 分，拆画与零件读图各 20 分。</p>${B('start:mix', '随机组卷并开始', 'shuffle', 'primary full')}</div>${papers
       .filter((p) => !p.hasAnswers)
       .map((p) => B('start:' + p.id, p.name + ' · 开始', 'timer', 'listlink'))
-      .join('')}<small>含解答的课堂照片不参加组卷。题图缩放不会自动还原试卷的打印比例。</small>`,
+      .join('')}<small>含解答的卷图不参加组卷。题图缩放不会自动还原试卷的打印比例。</small>`,
   )
 }
 function start(k) {
@@ -1071,7 +1115,7 @@ function clock() {
       popup(
         '练习时间到',
         '<p>先检查孔口、切线和视图对应，再核对原图。</p>' +
-          B('mode:answer', '查看老师答案', 'eye', 'primary full'),
+          B('mode:answer', '查看教师答案', 'eye', 'primary full'),
       )
     }
   }
@@ -1079,7 +1123,7 @@ function clock() {
 function help() {
   popup(
     '使用说明与快捷键',
-    `<p>从 17.3 开始。滚轮、双指或 ± 缩放，拖动平移。画笔、直线和圆的笔迹随题存储。先独立作图，再按空格切换老师答案。</p>${[
+    `<p>从 17.3 开始。滚轮、双指或 ± 缩放，拖动平移。画笔、直线和圆的笔迹随题存储。先独立作图，再按空格切换教师答案。</p>${[
       ['← / →', '切题'],
       ['空格 / A', '答案与原题'],
       ['1 / 2 / 3 / 4', '原题、立体、步骤、答案'],
@@ -1093,7 +1137,7 @@ function help() {
       .map(([k, t]) => `<div class="row" style="margin-top:9px"><kbd>${k}</kbd>${t}</div>`)
       .join(
         '',
-      )}<div class="form">计数以老师 281 个图项为单位，包含多解、分图、整页和临摹，不代表 281 道独立大题。原题来自老师答案的分层处理，重构练习按已知图样复原。需要 1∶1 精确取尺时以纸本尺寸为准。</div>${file('a/fm.jpg', '老师习题集封面') + file('ref/s0.pdf', '课件 · 绪论') + file('ref/text.pdf', '机械制图教材 · 第 7 版')}${B('stats', '导入导出学习记录', 'bars', 'link full')}`,
+      )}<div class="form">计数以老师 281 个图项为单位，包含多解、分图、整页和临摹，不代表 281 道独立大题。原题来自教师答案的分层处理，重构练习按已知图样复原。需要 1∶1 精确取尺时以纸本尺寸为准。</div>${file('a/fm.jpg', '老师习题集封面') + file('ref/s0.pdf', '课件 · 绪论') + file('ref/text.pdf', '机械制图教材 · 第 7 版')}${B('stats', '导入导出学习记录', 'bars', 'link full')}`,
   )
 }
 
@@ -1104,7 +1148,7 @@ async function printPages(a) {
     return
   }
   if (a.some((x) => x.hasAnswers)) {
-    popup('此图含答案', '<p>这套课堂照片含有作答痕迹，已排除在无答案打印之外。</p>')
+    popup('此图含答案', '<p>这组题图含有作答痕迹，已排除在无答案打印之外。</p>')
     return
   }
   $('#dlg').close()
@@ -1233,6 +1277,7 @@ function action(a, k, el) {
       go(items.find((i) => i.ch === +k).id)
       break
     case 'mode':
+      if (k === 'steps' && mode === 'guide' && el?.closest('#modes')) return
       document.body.classList.remove('coachopen')
       setmode(k)
       break
@@ -1577,7 +1622,7 @@ document.onkeydown = (e) => {
           0: 'fit',
           1: 'mode:q',
           2: 'mode:book',
-          3: 'mode:steps',
+          3: mode === 'guide' ? 'mode:guide' : 'mode:steps',
           4: 'mode:answer',
           a: 'mode:' + (mode === 'answer' ? 'q' : 'answer'),
           ' ': 'mode:' + (mode === 'answer' ? 'q' : 'answer'),

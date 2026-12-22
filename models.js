@@ -5,8 +5,7 @@ import { library } from './main.js'
 import { resource } from './library.js'
 const spec = library.models
 
-const note = '按投影与题图比例重建，只用于理解结构，不可量取加工尺寸。'
-export const models = Object.fromEntries(Object.entries(spec).map(([id, d]) => [id, d.tip + ' ' + note]))
+export const models = Object.fromEntries(Object.entries(spec).map(([id, d]) => [id, d.tip]))
 
 const css = `
 .mx-root{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;background:#fff;color:#1e3356;container-type:size;isolation:isolate;overflow:hidden;cursor:default;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
@@ -146,7 +145,7 @@ export function mount(container, id, saved, onChange, onError) {
       <svg class="mx-axes" viewBox="-42 -42 84 84" aria-hidden="true">${axisDefs.map(([name, color]) => '<g><path stroke="' + color + '" stroke-width="1.7"/><text text-anchor="middle" dy=".36em" fill="' + color + '">' + name + '</text></g>').join('')}<circle r="2.5" fill="#294e55" stroke="none"/></svg>
       <div class="mx-zooms">${btn('plus', '', 'plus', '放大模型')}${btn('fit', '', 'fit', '适合窗口')}${btn('minus', '', 'minus', '缩小模型')}</div>
     </div>
-    <div class="mx-caption"><strong>${def.title}</strong>${def.tip}<span class="mx-hint">按图估算比例，不能量取实际尺寸。拖动旋转，双指或滚轮缩放，双指拖动平移。</span></div>`
+    <div class="mx-caption">单平面几何演示 · 尺寸与规定画法以题图为准</div>`
   container.append(root)
   const $ = (s) => root.querySelector(s)
   const body = $('.mx-body')

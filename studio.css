@@ -981,3 +981,302 @@ dialog::backdrop {
 #filters .row:has(#sort) button {
   flex: none;
 }
+
+/* Study view: a single pager, with handout figures isolated from flowing text. */
+#stage,
+#viewport,
+#paper {
+  background: #fff;
+}
+#stage:before {
+  display: none;
+}
+.figureCrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.lessonGraphic {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+}
+.readerInline {
+  display: none;
+}
+.readCopy p b {
+  display: block;
+  color: #2e56bb;
+  letter-spacing: 0.3px;
+  font-size: 13px;
+  margin-top: 15px;
+}
+#learn .readCopy h3 {
+  font-size: 18px;
+  line-height: 1.6;
+  margin: 7px 0 12px;
+}
+#learn .readCopy p {
+  font-size: 15px;
+}
+#learn > .sub {
+  font-weight: 600;
+  color: #315aca;
+}
+#context .lessonFlag,
+.resourceLabel {
+  font-size: 12px;
+  color: #556d94;
+}
+#context .lessonNav {
+  display: flex;
+  gap: 9px;
+}
+#context .lessonNav button {
+  min-height: 32px;
+  min-width: 36px;
+}
+#context .lessonNav small {
+  font-weight: 550;
+  font-size: 13px;
+  letter-spacing: 0.25px;
+}
+#context {
+  gap: 12px;
+  padding: 6px 13px;
+}
+.brief .partThumb {
+  width: 35%;
+  position: relative;
+  flex: none;
+  line-height: 0;
+}
+.toolGroup {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.toolGroup + .toolGroup {
+  padding-left: 5px;
+  border-left: 1px solid var(--border);
+}
+#tools {
+  gap: 5px;
+}
+#tools .ic {
+  width: 18px;
+  height: 18px;
+}
+#tools button {
+  min-height: 35px;
+  min-width: 35px;
+}
+#context:has(.readerInline) {
+  flex-shrink: 0;
+}
+#paper #sketch {
+  overflow: hidden;
+}
+#context .readerInline {
+  order: 5;
+  scrollbar-width: thin;
+}
+#learn .shortcuts button {
+  color: #2552b4;
+  background: #f3f7ff;
+  border: 0;
+}
+#filters .row:has([data-go='filter:hot']) {
+  gap: 6px;
+  margin-top: 11px;
+}
+#filters .row:has([data-go='filter:hot']) button {
+  font-size: 12px;
+  padding: 8px 5px;
+  color: #52627e;
+  gap: 5px;
+  border: 1px solid var(--border);
+}
+#filters .row:has([data-go='filter:hot']) button:first-child {
+  flex: 1.5;
+}
+#filters .row:has([data-go='filter:hot']) button.on {
+  color: #204fcf;
+  background: #e6edff;
+  border-color: #c3d2fa;
+}
+@media (min-width: 1101px) and (max-width: 1230px) {
+  #tools {
+    gap: 2px;
+    padding: 4px;
+  }
+  #tools .toolGroup {
+    gap: 1px;
+  }
+  #tools button {
+    min-width: 33px;
+    padding: 7px;
+  }
+}
+@media (max-width: 920px) {
+  #context:has(.lessonNav) {
+    max-height: none;
+    gap: 6px;
+    padding: 4px 8px;
+  }
+  #context .readerInline,
+  body.focus #context .readerInline {
+    display: block;
+    text-align: left;
+    width: 100%;
+    padding: 4px 9px;
+    max-height: 17vh;
+    overflow: auto;
+  }
+  .readerInline .readCopy h3 {
+    font-size: 14px;
+    margin: 0 0 3px;
+  }
+  .readerInline .readCopy p {
+    color: #304663;
+    line-height: 1.6;
+    font-size: 14px;
+    display: inline;
+  }
+  .readerInline .readCopy p b {
+    display: inline-block;
+    margin: 0 5px 0 0;
+  }
+  .readerInline .readCopy p + p b {
+    margin-left: 8px;
+  }
+  #context .lessonNav button,
+  #context > button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  #context .microstep {
+    max-height: 13vh;
+    overflow-y: auto;
+    line-height: 1.6;
+    font-size: 14px;
+  }
+}
+body.focus #context .readerInline {
+  display: block;
+  width: 100%;
+  max-height: 15vh;
+  overflow-y: auto;
+  text-align: left;
+}
+@media (max-width: 1100px) {
+  #tools button,
+  #tools .brush {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  #tools .ic {
+    height: 20px;
+    width: 20px;
+  }
+  #tools .toolGroup {
+    gap: 1px;
+  }
+  #tools {
+    padding: 3px;
+    margin: 4px auto 8px;
+  }
+  #footer button,
+  #footer select {
+    min-height: 42px;
+  }
+  #modes button {
+    min-height: 44px;
+  }
+  #topic .flex button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+@media (max-width: 700px) {
+  #tools:not(:empty) {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 0 5px;
+    border: 1px solid #e2eafa;
+    box-shadow: 0 3px 8px #233c440a;
+    padding: 1px 7px;
+    margin: 3px auto 6px;
+    max-width: 100%;
+  }
+  #tools .pens {
+    order: 1;
+    grid-column: 1/-1;
+    justify-content: space-between;
+    border: 0;
+    border-bottom: 1px solid #e6edfc;
+    padding: 0;
+  }
+  #tools .zoomGroup {
+    order: 2;
+  }
+  #tools .extras {
+    order: 3;
+    margin-left: auto;
+  }
+  #tools .brush {
+    font-size: 14px;
+    padding: 3px;
+  }
+  #tools button {
+    padding: 7px;
+  }
+  #context .lessonFlag {
+    display: none;
+  }
+  #topic {
+    padding: 7px 12px 4px;
+  }
+  #topic h1 {
+    font-size: 16px;
+    margin-top: 3px;
+  }
+  #topic .flex button {
+    min-width: 35px;
+  }
+  #topic .flex .ic {
+    width: 18px;
+    height: 18px;
+  }
+  .queryBar {
+    margin-top: 4px;
+    padding: 0 4px;
+  }
+  #footer {
+    padding: 5px 7px max(5px, env(safe-area-inset-bottom));
+  }
+  #footer .spacer {
+    min-width: 0;
+  }
+  #context .lessonNav {
+    gap: 5px;
+  }
+  #modes {
+    gap: 2px;
+  }
+  #tools:has(> button:only-child) {
+    display: block;
+  }
+}
+@media (max-width: 700px) and (max-height: 620px) {
+  #tools:not(:empty) {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  #tools .pens {
+    border: 0;
+  }
+}
