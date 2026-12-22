@@ -1,0 +1,17 @@
+.*
+!.gitignore
+!.nojekyll
+*.drawkey
+*.key
+*.pem
+*.log
+*.zip
+*.pdf
+*.jpg
+*.webp
+*.png
+*.bin
+data.json
+node_modules
+tmp/
+bank/
