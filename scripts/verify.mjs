@@ -15,9 +15,24 @@ function read(file, label) {
   return Buffer.concat([decipher.update(encrypted.subarray(12, -16)), decipher.final()])
 }
 const { data, assets, models } = JSON.parse(gunzipSync(read('vault/index.dat', 'index')))
+const annotations = JSON.parse(gunzipSync(read('annotations.dat', 'annotations-v1')))
+assert.deepEqual(
+  Object.keys(annotations).sort(),
+  data.items
+    .filter((i) => i.stars >= 3)
+    .map((i) => i.id)
+    .sort(),
+)
+if (source)
+  assert.deepEqual(annotations, JSON.parse(fs.readFileSync(path.resolve(source, 'annotations.json'))))
 const required = new Set(['a/fm.jpg', 'ref/text.pdf'])
 for (const item of data.items) {
   assert(item.steps.length >= 4)
+  if (annotations[item.id]) {
+    const { frames } = annotations[item.id]
+    assert.equal(frames.length, item.steps.length)
+    assert(frames.at(-1).final)
+  }
   for (const input of [
     item.answer,
     item.question,
@@ -54,6 +69,8 @@ console.log(
   'Verified',
   data.items.length,
   'exercises,',
+  Object.keys(annotations).length,
+  'annotated exercises,',
   Object.keys(models).length,
   'models,',
   Object.keys(assets).length,

@@ -1,7 +1,7 @@
 import { normalized, guideCrop } from './lessons.js'
 import { library } from './main.js'
 import { privateBuild, resolveURL, openDocument } from './library.js'
-import { staged, reveal, specific } from './overlays.js'
+import { staged, reveal, specific, renderPlan } from './overlays.js'
 const $ = (x) => document.querySelector(x),
   $$ = (x) => [...document.querySelectorAll(x)]
 const symbols = {
@@ -56,7 +56,7 @@ const tags = ['未学', '学习中', '已掌握', '需重做'],
   types = { separate: '独立练习', copy: '照图复画', photo: '原始题图', rebuild: '重构练习' },
   stars = (n) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`,
   meaning = ['', '暂未发现直接关联', '前置知识', '考法相同', '同结构变式', '原图或高度一致']
-const data = normalized(library.data),
+const data = normalized(library.data, library.annotations),
   { items, chapters, exams, refs } = data,
   { papers, questions, links } = exams
 let viewer
@@ -130,11 +130,7 @@ const route = [
     '用三个视图定位同一个点，先看实物再补可见性。',
     '17.2 17.3 18.3 18.4 19.1.1 19.1.2 19.6 22.4 22.5 22.6',
   ],
-  [
-    '补第三视图',
-    '先定边界，再找缺口和孔，最后补弧。',
-    '24.1.1 24.4 25.1 25.5 25.7 25.9 26.3 26.4 26.5 26.6',
-  ],
+  ['补第三视图', '先定边界，再找缺口和孔，最后补弧。', '24.1.1 24.4 25.1 25.5 25.7 25.9 26.3 26.4 26.5 26.6'],
   [
     '从全剖到半剖',
     '先会读箭头，再练主半剖、左全剖组合。',
@@ -477,6 +473,7 @@ function linkCard(x) {
   return `<div class="examcard"><div class="minor">${p.name}</div><b>第 ${e.no} 题 · ${e.points} 分</b><div>${stars(x.stars)} <span class="minor">${meaning[x.stars]}</span></div>${detail('作业与试卷的变化', x.diff) + detail('还需补练', x.extra)}${B('exam:' + x.exam, p.hasAnswers ? '查看原图（含解答）' : '查看试卷原图', 'file', 'link full')}</div>`
 }
 function lessonKind(q) {
+  if (q.plan) return q.plan.kind
   if (staged(q.id)) return '答案分区展示'
   if (q.layer) return '逐步文字 · 图层辅助'
   return '逐步文字'
@@ -513,7 +510,19 @@ function coach() {
     } else if (mode === 'steps') {
       const [title, body] = q.steps[step]
       html = `<div class="sub">${lessonKind(q)}</div>${detail(title, body)}`
-      if (staged(q.id)) html += '<div class="minor">按视图区显示教师答案。各区内的图线同时出现。</div>'
+      if (q.plan) {
+        const caption = q.plan.frames[step].final
+          ? '教师原图 · 对照检查线型与尺寸'
+          : {
+              逐线作图: '蓝色表示定位和投影辅助，红色表示当前轮廓。辅助线不描深。',
+              投影与分区: '蓝色标记投影依据，分区显示教师图中的对应线条。',
+              读图定位: '蓝框或定位线标出取值依据，按步骤对照原图。',
+              答案分区展示: '按当前视图或剖面分区显示，各区图线同时出现。',
+            }[q.plan.kind]
+        html += '<div class="minor">' + caption + '</div>'
+        if (q.warning)
+          html += '<div class="attention"><b>原图待核与提示</b><p>' + esc(q.warning) + '</p></div>'
+      } else if (staged(q.id)) html += '<div class="minor">按视图区显示教师答案。各区内的图线同时出现。</div>'
       else if (q.layer) html += '<div class="minor">图层用于辅助观察，完整线型见教师答案。</div>'
     } else if (mode === 'guide' && g) {
       const info = g.slides[slide]
@@ -638,15 +647,9 @@ function layer() {
         line(87, 438, 1150, 438) +
         line(87, 727, 1150, 727)
     else if (q.id === '19.6') paths = [222, 306, 418, 510, 627].map((y) => line(430, y, 1470, y)).join('')
-    else if (/^25\.[1-3]$|^26\.1$/.test(q.id))
-      paths = [x1, x2, ...l.xs.slice(0, 10)].map((x) => line(x, y2, x, h * 0.15)).join('')
-    else if (/^25\.[4-8]$|^26\.[2-6]$/.test(q.id))
-      paths = [y1, y2, ...l.ys.slice(0, 10)].map((y) => line(x2, y, w * 0.09, y)).join('')
     else if (/^19\.[12]\./.test(q.id))
       paths = (l.xs.length ? l.xs : [x2]).map((x) => line(x, y1, x, h * 0.83)).join('')
     else if (/^22\.[456]$/.test(q.id)) paths = l.xs.map((x) => line(x, y1, x, h * 0.79)).join('')
-    else if (q.id === '40.3')
-      paths = cols.map(([a, b]) => line((a + b) / 2, y2, (a + b) / 2, h * 0.14)).join('')
     else if (!l.b)
       pieces = `<rect x="${x1 - 9}" y="${y1 - 9}" width="${x2 - x1 + 18}" height="${y2 - y1 + 18}" stroke="#0c83ac" stroke-dasharray="10 8" stroke-width="2" fill="#1ba6ba" fill-opacity=".035"/>`
   }
@@ -668,7 +671,6 @@ function layer() {
 }
 function tools() {
   const icon = (go, k, t, c = '') => B(go, '', k, c, t),
-    line = '<i class="vline"></i>',
     drawing = draw !== 'move'
   $('#tools').innerHTML =
     '<div class="toolGroup zoomGroup">' +
@@ -728,7 +730,13 @@ async function stage() {
     ctxHtml =
       sectionNav(step, q.steps.length) +
       `<span class="lessonFlag">${lessonKind(q)}</span>${g ? B('mode:guide', guideLabel(g), 'book', 'link') : ''}`
-    if (staged(q.id) && step) {
+    if (q.plan && q.warning) ctxHtml += B('warning', '待核与提示', '', 'tag warm')
+    if (q.plan) {
+      if (q.plan.white || q.plan.frames[step].final) {
+        src = q.answer
+        if (q.type === 'photo' || q.question.startsWith('book/')) inkKey = q.id + '-answer'
+      }
+    } else if (staged(q.id) && step) {
       src = q.answer
       if (q.type === 'photo' || q.question.startsWith('book/')) inkKey = q.id + '-answer'
     } else if ((!q.layer || /^9\.[3-8]$/.test(q.id)) && step === q.steps.length - 1) {
@@ -814,10 +822,14 @@ async function stage() {
   if (!mock && db.end) ctxHtml += '<b id="timer" class="timer"></b>' + B('stopTimer', '结束计时')
   ctx.innerHTML = ctxHtml
   if (!src) return message('本题暂无可用图纸。')
-  const frame = !e && mode === 'steps' && staged(q.id) && step
-  const markup =
-    (frame && /^4[45]\./.test(q.id) ? '<img src="' + q.question + '">' : '') +
-    (!e && mode === 'steps' && (frame || src !== q.answer) ? layer() : '')
+  const planned = !e && mode === 'steps' && q.plan
+  const frame = planned
+    ? q.plan.white && !q.plan.frames[step].final
+    : !e && mode === 'steps' && staged(q.id) && step
+  const markup = planned
+    ? renderPlan(q, step)
+    : (frame && /^4[45]\./.test(q.id) ? '<img src="' + q.question + '">' : '') +
+      (!e && mode === 'steps' && (frame || src !== q.answer) ? layer() : '')
   let overlay = markup,
     actualURL
   const loader = setTimeout(() => {
@@ -886,10 +898,7 @@ async function stage() {
     if (!e && src === q.answer && q.type !== 'photo' && !q.question.startsWith('book/')) inkKey = q.id
     currentInk = inkKey
     visiblePath = 'paper.' + q.id + '.' + inkKey + '.' + W + 'x' + H
-    sheet.insertAdjacentHTML(
-      'beforeend',
-      `<svg id="sketch" viewBox="${originX} ${originY} ${W} ${H}"></svg>`,
-    )
+    sheet.insertAdjacentHTML('beforeend', `<svg id="sketch" viewBox="${originX} ${originY} ${W} ${H}"></svg>`)
     paint()
     if (readView(visiblePath)) transform(true)
     else fit()

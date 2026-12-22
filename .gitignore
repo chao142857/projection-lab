@@ -15,3 +15,5 @@ data.json
 node_modules
 tmp/
 bank/
+annotations.json
+review/

@@ -7,8 +7,9 @@ import { once } from 'node:events'
 const root = path.resolve(process.argv[2]),
   dest = path.resolve('vault')
 const keyFile = path.resolve(process.argv[3])
-if (fs.existsSync(dest) || fs.existsSync(keyFile))
-  throw Error('Refusing to overwrite an existing vault or recovery key')
+const notesFile = path.resolve('annotations.dat')
+if (fs.existsSync(dest) || fs.existsSync(keyFile) || fs.existsSync(notesFile))
+  throw Error('Refusing to overwrite an existing vault, annotation file or recovery key')
 const dirs = ['a', 'q', 'book', 'guide', 'ref', 'exam', 'layer', 'three/mesh']
 const files = dirs.flatMap((d) =>
   fs
@@ -17,6 +18,7 @@ const files = dirs.flatMap((d) =>
     .map((s) => d + '/' + s),
 )
 const data = JSON.parse(fs.readFileSync(path.join(root, 'data.json')))
+const annotations = JSON.parse(fs.readFileSync(path.join(root, 'annotations.json')))
 const models = JSON.parse(
   fs.readFileSync(path.join(root, 'three/spec.js'), 'utf8').split('=')[1].trim().replace(/;$/, ''),
 )
@@ -76,6 +78,9 @@ for (const file of files) {
   }
   assets[file] = parts
 }
+fs.writeFileSync(notesFile, seal(gzipSync(JSON.stringify(annotations)), 'projection/v1/annotations-v1'), {
+  flag: 'wx',
+})
 const index = gzipSync(JSON.stringify({ data, assets, models }), { level: 9 })
 fs.writeFileSync(path.join(dest, 'index.dat'), seal(index, 'projection/v1/index'))
 fs.writeFileSync(

@@ -36,6 +36,10 @@ async function indexFor(key) {
   const doc = await new Response(
     new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).json()
+  const packed = await unlock(await take('annotations.dat'), 'annotations-v1', key)
+  doc.annotations = await new Response(
+    new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')),
+  ).json()
   contents = doc
   assets = doc.assets
   master = key
@@ -75,7 +79,8 @@ export async function openLibrary() {
   if (privateBuild) {
     const data = await fetch('./data.json').then((r) => r.json())
     const { spec } = await import('./three/spec.js')
-    return { data, models: spec }
+    const annotations = await fetch('./annotations.json').then((r) => r.json())
+    return { data, models: spec, annotations }
   }
   const form = document.querySelector('#unlock'),
     msg = document.querySelector('#message'),

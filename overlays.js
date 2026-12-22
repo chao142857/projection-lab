@@ -13,7 +13,6 @@ const order = {
   21.3: [0.6, 0.55, 'ptf'],
   21.4: [0.65, 0.61, 'ftp'],
   28.1: [0.518, 0.4, 'tfp'],
-  28.2: [0.59, 0.435, 'tfp'],
   28.3: [0.548, 0.445, 'ptf'],
   28.4: [0.51, 0.57, 'pft'],
   28.5: [0.49, 0.56, 'ftp'],
@@ -22,7 +21,7 @@ const order = {
   42.3: [0.72, 0.53, 'tfp'],
   42.4: [0.53, 0.46, 'ftp'],
 }
-export const staged = (k) => !!order[k] || /^(44\.3\.|45\.)/.test(k)
+export const staged = (k) => !!order[k] || /^(44\.3\.|45\.2$)/.test(k)
 export function reveal(q, step) {
   const k = q.id,
     config = order[k],
@@ -44,15 +43,9 @@ export function reveal(q, step) {
   } else if (k === '44.3.3') {
     boxes = [[0, 0.26, 0.17, 0.54]]
     if (step >= 2) boxes.push([0.17, 0.25, 0.5, 0.55])
-  } else if (k === '45.1') {
-    boxes = [[0, 0.33, 1, 0.34]]
-    if (step >= 2) boxes.push([0, 0, 1, 0.33])
   } else if (k === '45.2') {
     boxes = [[0, 0.24, 0.58, 0.32]]
     if (step >= 2) boxes.push([0, 0, 1, 0.68])
-  } else if (k === '45.3') {
-    boxes = [[0, 0.065, 1, 0.33]]
-    if (step >= 2) boxes.push([0, 0.395, 1, 0.28])
   }
   return `<svg viewBox="0 0 ${w} ${h}"><clipPath id="plate">${(last ? [[0, 0, 1, 1]] : boxes).map(([x, y, a, b]) => `<rect x="${w * x}" y="${h * y}" width="${w * a}" height="${h * b}"/>`).join('')}</clipPath><image href="${q.answer}" clip-path="url(#plate)" width="${w}" height="${h}"/></svg>`
 }
@@ -64,32 +57,7 @@ export function specific(q, step) {
     rect = (x, y, a, b) => `<rect x="${x}" y="${y}" width="${a}" height="${b}"/>`
   let clip = '',
     lines = ''
-  if (k === '46.1') {
-    const cx = 1107,
-      cy = 861
-    const ring = (r, color, width, dash = '') =>
-      `<circle cx="${cx}" cy="${cy}" r="${r}" stroke="${color}" stroke-width="${width}" stroke-dasharray="${dash}" fill="none"/>`
-    if (step < 3) {
-      lines = ring(458, '#c52f33', 6) + ring(436, '#be3e4e', 2, '30 6 3 6') + ring(409, '#257ebd', 2, '7 6')
-      if (step === 2) {
-        lines += `<path d="M1107 403H220M1107 425H220M1107 452H220M1107 1319H220M1107 1297H220M1107 1270H220" stroke="#2585bf" stroke-width="2" fill="none" stroke-dasharray="11 6"/>`
-        clip = rect(255, 350, 195, 987)
-      }
-    } else clip = rect(0, 0, w, h)
-  } else if (k === '40.3') {
-    clip = rect(0, 700, 610, 315) + (step === 2 ? rect(720, 700, 530, 315) : '')
-    lines = `<path d="M240 246V985M999 246V985M1440 246V985" stroke="#197cb2" stroke-width="2" stroke-dasharray="14 7" fill="none"/>`
-  } else if (k === '43.1') {
-    clip = rect(0, 0, w * 0.315, h) + (step === 2 ? rect(w * 0.47, 0, w * 0.33, h) : '')
-  } else if (k === '43.2') {
-    clip = rect(0, 0, 1406, h) + (step === 2 ? rect(1406, 572, 475, 551) : '')
-  } else if (k === '43.3') {
-    clip = rect(0, 0, w * (step === 1 ? 0.485 : 0.85), h)
-  } else if (k === '43.4') {
-    clip = rect(0, 0, w, h * 0.51) + (step === 2 ? rect(0, h * 0.51, w * 0.49, h * 0.5) : '')
-  } else if (k === '39.2' || k === '36.4') {
-    clip = rect(w * 0.38, 0, w * (step === 1 ? 0.14 : 0.31), h)
-  } else if (k === '19.6') {
+  if (k === '19.6') {
     let x1 = 1091,
       x2 = 1418
     clip = rect(x1 - 10, 189, 350, 46) + rect(x1 - 6, 221, 15, 420) + rect(x2 - 6, 221, 15, 420)
@@ -97,4 +65,38 @@ export function specific(q, step) {
     lines = `<path d="M475 222H1450M475 328H1450M475 509H1450M475 581H1450" stroke="#227fbd" stroke-width="2" stroke-dasharray="13 6"/>`
   } else return ''
   return `<svg viewBox="0 0 ${w} ${h}">${lines}<clipPath id="redzone">${clip}</clipPath><image href="${r}" width="${w}" height="${h}" clip-path="url(#redzone)"/></svg>`
+}
+
+// Plate coordinates stay independent of viewport scale, device pixel ratio and ink.
+export function renderPlan(q, step) {
+  const {
+    frames,
+    space: [w, h],
+  } = q.plan
+  const f = frames[step]
+  if (f.final) return ''
+  const unit = Math.max(w, h) / 540
+  const frame = ([x, y, x1, y1]) => `<rect x="${x}" y="${y}" width="${x1 - x}" height="${y1 - y}"/>`
+  const pen = (d, stroke, width, dash = '') =>
+    d
+      ? `<path d="${d}" stroke="${stroke}" stroke-width="${unit * width}" stroke-dasharray="${
+          dash
+            ? dash
+                .split(' ')
+                .map((n) => unit * n)
+                .join(' ')
+            : 'none'
+        }"/>`
+      : ''
+  const crop = f.boxes?.length
+    ? `<defs><clipPath id="plate">${f.boxes.map(frame).join('')}</clipPath></defs><image href="${q.layer?.r || q.answer}" clip-path="url(#plate)" width="${w}" height="${h}" preserveAspectRatio="none"/>`
+    : ''
+  return `<svg data-construction="${step + 1}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" fill="none">
+ ${crop}
+ <g fill="#2175ed" fill-opacity=".045" stroke="#2876d5" stroke-width="${unit}">${(f.focus || []).map(frame).join('')}</g>
+ ${pen(f.aux, '#4c96db', 0.74, '5 3')}
+ ${pen(f.axis, '#8d5e5a', 0.8, '12 3 2 3')}
+ ${pen(f.hidden, '#b24843', 1, '6 3')}
+ ${pen(f.ink, '#bd2e2c', 1.5)}
+ <g fill="#095dcd" stroke="white" stroke-width="${unit * 0.6}">${(f.points || []).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${unit * 2.35}"/>`).join('')}</g></svg>`
 }
