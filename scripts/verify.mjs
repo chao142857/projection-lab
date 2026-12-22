@@ -1,0 +1,63 @@
+// Offline packaging check. Needs the owner's .drawkey, never a plaintext password.
+import fs from 'node:fs'
+import { createDecipheriv } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
+import assert from 'node:assert/strict'
+import path from 'node:path'
+const key = fs.readFileSync(process.argv[2])
+const source = process.argv[3]
+assert.equal(key.length, 32)
+function read(file, label) {
+  const encrypted = fs.readFileSync(file)
+  const decipher = createDecipheriv('aes-256-gcm', key, encrypted.subarray(0, 12))
+  decipher.setAuthTag(encrypted.subarray(-16))
+  decipher.setAAD(Buffer.from('projection/v1/' + label))
+  return Buffer.concat([decipher.update(encrypted.subarray(12, -16)), decipher.final()])
+}
+const { data, assets, models } = JSON.parse(gunzipSync(read('vault/index.dat', 'index')))
+const required = new Set(['a/fm.jpg', 'ref/text.pdf'])
+for (const item of data.items) {
+  assert(item.steps.length >= 4)
+  for (const input of [
+    item.answer,
+    item.question,
+    item.layer?.r,
+    item.layer?.b,
+    item.extra,
+    item.book.image,
+    item.book.drawingImage,
+    ...(item.book.images || []),
+    ...(item.guide?.slides || []).map((v) => v[0]),
+    item.guide?.file,
+  ])
+    if (input) required.add(input)
+}
+for (const k of Object.keys(models)) required.add('three/mesh/' + k + '.bin')
+for (const exam of data.exams.questions) for (const pic of exam.images) required.add(pic)
+for (const slide of data.refs.pps) required.add(slide.file)
+for (const file of required) assert(Object.hasOwn(assets, file))
+let count = 0
+for (const [file, parts] of Object.entries(assets)) {
+  const ref = source ? fs.readFileSync(path.resolve(source, file)) : null
+  let pos = 0
+  for (const [i, id] of parts.entries()) {
+    assert.match(id, /^[0-9a-f]{32}$/)
+    const block = read('vault/' + id[0] + '/' + id + '.dat', file + '/' + i)
+    if (ref) assert(block.equals(ref.subarray(pos, pos + block.length)))
+    pos += block.length
+    count++
+  }
+  if (ref) assert.equal(pos, ref.length)
+}
+if (source) assert.deepEqual(data, JSON.parse(fs.readFileSync(path.resolve(source, 'data.json'))))
+console.log(
+  'Verified',
+  data.items.length,
+  'exercises,',
+  Object.keys(models).length,
+  'models,',
+  Object.keys(assets).length,
+  'assets,',
+  count,
+  'encrypted chunks.',
+)
