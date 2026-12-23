@@ -291,7 +291,7 @@
   position: absolute;
   color: var(--accent);
 }
-#reader .rd-model :is(.mx-row, .mx-cut, .mx-caption, .mx-state, .mx-zooms, .mx-axes) {
+#reader .rd-model:not(.rd-controls) :is(.mx-row, .mx-cut, .mx-caption, .mx-state, .mx-zooms, .mx-axes) {
   display: none;
 }
 .rd-dock {
@@ -495,3 +495,94 @@
     background: white;
   }
 }
+
+/* One compact reading line. The drawing keeps the rest of the stage. */
+#reader [hidden] { display: none !important }
+.rd-head {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: max(7px,env(safe-area-inset-top)) clamp(8px,2vw,30px) 7px;
+  border-bottom: 1px solid var(--line);
+  gap: 7px;
+  min-width: 0;
+}
+.rd-head button {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 10px;
+  color: #52668b;
+  font-size: 14px;
+  border-radius: 9px;
+}
+#reader .rd-head .rd-summary {
+  justify-content: flex-start;
+  gap: 10px;
+  flex: 1;
+  padding: 0 4px;
+  min-width: 0;
+  color: #213557;
+  letter-spacing: .01em;
+  font-size: 15px;
+}
+.rd-summary b { color: var(--accent); flex: none; font-weight: 650 }
+.rd-summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#reader .rd-summary > svg { color: #637ca3; width: 15px }
+.rd-summary[aria-expanded=true] > svg { transform: rotate(180deg) }
+.rd-summary.rd-alert:after { content:''; height: 6px; width: 6px; border-radius: 50%; background:#cc8318; flex:none }
+#reader .rd-studio, #reader .rd-head [aria-pressed=true] { color:var(--accent); background:#edf3ff }
+#reader .rd-head button:hover { color:var(--accent) }
+#rd-copy {
+  flex: none;
+  box-sizing: border-box;
+  max-height: min(23dvh,182px);
+  padding: 10px clamp(15px, 2.2vw,34px);
+  overflow:auto;
+  border-bottom:1px solid #e0e9f9;
+  background:#f7faff;
+  color:#334863;
+  overscroll-behavior:contain;
+  user-select:text;
+  -webkit-user-select:text;
+}
+#rd-copy p { font-size:14px; line-height:1.75; margin: 0 auto 4px; max-width:1024px }
+#rd-copy p:last-child { margin-bottom:0 }
+#rd-copy strong { color:#204aaf; font-weight:600; margin-right:10px }
+#rd-copy .rd-caution, #rd-copy .rd-caution strong { color:#804d15 }
+@media (pointer:coarse) {
+  .rd-head button { min-height:44px; min-width:44px }
+  #reader .mx-row button, #reader .mx-cut button { min-height:36px; min-width:36px }
+}
+@media (max-width:700px) {
+  .rd-head { gap: 2px; padding: max(3px,env(safe-area-inset-top)) 8px 4px }
+  #reader .rd-head .rd-menu { margin:0; padding:0 7px; position:static; font-size:14px }
+  .rd-menu span { color: var(--accent) }
+  .rd-summary b { display:none }
+  #reader .rd-head .rd-summary { font-size:14px; gap:4px }
+  #reader .rd-head .rd-studio { padding:0 8px; gap:4px }
+}
+@media (max-width:430px) {
+  #reader .rd-studio > svg { display:none }
+}
+@media (max-height:510px) {
+  .rd-head { padding-block: 0 }
+  .rd-head button { min-height: 37px }
+}
+
+.rd-coverage {
+  padding: 1px 6px 10px;
+  color: #516488;
+  font-size: 12px;
+}
+.rd-grid .rd-built { position: relative }
+.rd-grid .rd-built::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+.rd-grid .rd-built[aria-current]::after { background: white }

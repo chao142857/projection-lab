@@ -48,22 +48,26 @@ export function guideFor(raw) {
   }
   return slides.length ? { ...raw, slides } : null
 }
-export function normalized(source, annotations = {}) {
-  const items = source.items.map((q) => ({
-    ...q,
-    plan: annotations[q.id],
-    guide: guideFor(q.guide),
-    task: q.task.replace('按照片尺寸', '按题图尺寸'),
-    steps: q.steps.map(([t, b], j) => [
-      annotations[q.id]?.labels?.[j] || t,
-      annotations[q.id]?.comments?.[j] || b.replace('A、B 截图', 'A、B 两个断面图'),
-    ]),
-    links: q.links.map((l) => ({
-      ...l,
-      diff: l.diff.replace(/截图|照片/g, '卷题'),
-      extra: l.extra.replace(/截图|照片/g, '卷题'),
-    })),
-  }))
+export function normalized(source, constructions = {}) {
+  const items = source.items.map((q) => {
+    const plan = constructions[q.id]
+    return {
+      ...q,
+      plan,
+      book:plan?.bookNote?{...q.book,note:plan.bookNote}:q.book,
+      guide: guideFor(q.guide),
+      title: plan?.title || q.title,
+      trap: plan?.trap || q.trap,
+      task: plan?.task || q.task.replace('按照片尺寸', '按题图尺寸'),
+      warning: [q.warning, plan?.notice].filter(Boolean).join(' '),
+      steps: plan ? plan.frames.map((f) => [f.title, f.action]) : [],
+      links: q.links.map((l) => ({
+        ...l,
+        diff: l.diff.replace(/截图|照片/g, '卷题'),
+        extra: l.extra.replace(/截图|照片/g, '卷题'),
+      })),
+    }
+  })
   const tidy = (s) =>
     s
       .replace(/截图卷/g, '试卷')

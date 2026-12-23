@@ -1,102 +1,124 @@
-// Explicit graphic staging for multi-view answer plates. Positions are relative to teacher images.
-const order = {
-  20.1: [0.53, 0.56, 'ftp'],
-  20.2: [0.59, 0.53, 'tfp'],
-  20.3: [0.59, 0.568, 'tfp'],
-  20.4: [0.59, 0.565, 'tfp'],
-  20.5: [0.525, 0.63, 'ftp'],
-  20.6: [0.59, 0.555, 'tfp'],
-  20.7: [0.58, 0.55, 'ftp'],
-  20.8: [0.55, 0.55, 'ftp'],
-  21.1: [0.65, 0.606, 'ftp'],
-  21.2: [0.633, 0.59, 'ftp'],
-  21.3: [0.6, 0.55, 'ptf'],
-  21.4: [0.65, 0.61, 'ftp'],
-  28.1: [0.518, 0.4, 'tfp'],
-  28.3: [0.548, 0.445, 'ptf'],
-  28.4: [0.51, 0.57, 'pft'],
-  28.5: [0.49, 0.56, 'ftp'],
-  41.1: [0.999, 0.45, 'tfp'],
-  41.2: [0.999, 0.39, 'tfp'],
-  42.3: [0.72, 0.53, 'tfp'],
-  42.4: [0.53, 0.46, 'ftp'],
-}
-export const staged = (k) => !!order[k] || /^(44\.3\.|45\.2$)/.test(k)
-export function reveal(q, step) {
-  const k = q.id,
-    config = order[k],
-    last = step === q.steps.length - 1,
-    [w, h] = q.size
-  let boxes = []
-  if (config) {
-    const [x, y, s] = config,
-      by = { f: [0, 0, x, y], t: [0, y, x, 1 - y], p: [x, 0, 1 - x, y] }
-    const amount = step === 1 ? 1 : step === 2 ? 2 : 3
-    boxes = s
-      .slice(0, amount)
-      .split('')
-      .map((c) => by[c])
-  } else if (k === '44.3.1' || k === '44.3.2') {
-    let x = k === '44.3.1' ? 0.69 : 0.5
-    boxes = [[x, 0, 1 - x, 1]]
-    if (step >= 2) boxes.push([0, 0.31, x, 0.55])
-  } else if (k === '44.3.3') {
-    boxes = [[0, 0.26, 0.17, 0.54]]
-    if (step >= 2) boxes.push([0.17, 0.25, 0.5, 0.55])
-  } else if (k === '45.2') {
-    boxes = [[0, 0.24, 0.58, 0.32]]
-    if (step >= 2) boxes.push([0, 0, 1, 0.68])
-  }
-  return `<svg viewBox="0 0 ${w} ${h}"><clipPath id="plate">${(last ? [[0, 0, 1, 1]] : boxes).map(([x, y, a, b]) => `<rect x="${w * x}" y="${h * y}" width="${w * a}" height="${h * b}"/>`).join('')}</clipPath><image href="${q.answer}" clip-path="url(#plate)" width="${w}" height="${h}"/></svg>`
-}
-export function specific(q, step) {
-  let k = q.id,
-    l = q.layer
-  if (!l || step < 1 || step === q.steps.length - 1) return ''
-  const { w, h, r } = l,
-    rect = (x, y, a, b) => `<rect x="${x}" y="${y}" width="${a}" height="${b}"/>`
-  let clip = '',
-    lines = ''
-  if (k === '19.6') {
-    let x1 = 1091,
-      x2 = 1418
-    clip = rect(x1 - 10, 189, 350, 46) + rect(x1 - 6, 221, 15, 420) + rect(x2 - 6, 221, 15, 420)
-    if (step === 2) clip += rect(1150, 220, 149, 402) + rect(1080, 315, 354, 199)
-    lines = `<path d="M475 222H1450M475 328H1450M475 509H1450M475 581H1450" stroke="#227fbd" stroke-width="2" stroke-dasharray="13 6"/>`
-  } else return ''
-  return `<svg viewBox="0 0 ${w} ${h}">${lines}<clipPath id="redzone">${clip}</clipPath><image href="${r}" width="${w}" height="${h}" clip-path="url(#redzone)"/></svg>`
+// Build a cumulative construction from geometry only. No raster answer is read here.
+// Drawing coordinates always stay in the coordinate system of the exercise.
+const safe = (text) =>
+  String(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+const validPath = /^[MLHVCSQTAZ0-9eE.,+\-\s]+$/i
+const numeric = (v) => {
+  if (!Number.isFinite(Number(v))) throw new Error('Invalid coordinate')
+  return Number(v)
 }
 
-// Plate coordinates stay independent of viewport scale, device pixel ratio and ink.
-export function renderPlan(q, step) {
+// Item-specific corrections to the exercise sheet only. They never touch a teacher original.
+export function renderGiven(plan) {
+  if (!plan?.given) return ''
+  const { space = plan.space, ...details } = plan.given
+  return renderConstruction({ space, density: plan.density, frames: [{ ...details, end: true }] }, 0, false)
+    .replace(/<defs>[\s\S]*?<\/defs>/, '')
+    .replace('data-construction="1"', 'data-given=""')
+}
+
+export function renderConstruction(plan, index, guides = true) {
   const {
     frames,
     space: [w, h],
-  } = q.plan
-  const f = frames[step]
-  if (f.final) return ''
-  const unit = Math.max(w, h) / 540
-  const frame = ([x, y, x1, y1]) => `<rect x="${x}" y="${y}" width="${x1 - x}" height="${y1 - y}"/>`
-  const pen = (d, stroke, width, dash = '') =>
-    d
-      ? `<path d="${d}" stroke="${stroke}" stroke-width="${unit * width}" stroke-dasharray="${
-          dash
-            ? dash
-                .split(' ')
-                .map((n) => unit * n)
-                .join(' ')
-            : 'none'
-        }"/>`
+  } = plan
+  const u = Math.max(w, h) / (plan.density || 525)
+  const path = (d, color, width, dash = '', fill = 'none', role = '') => {
+    if (!d) return ''
+    if (!validPath.test(d)) throw new Error('Invalid drawing path')
+    const dots = dash
+      ? ` stroke-dasharray="${dash
+          .split(' ')
+          .map((v) => v * u)
+          .join(' ')}"`
       : ''
-  const crop = f.boxes?.length
-    ? `<defs><clipPath id="plate">${f.boxes.map(frame).join('')}</clipPath></defs><image href="${q.layer?.r || q.answer}" clip-path="url(#plate)" width="${w}" height="${h}" preserveAspectRatio="none"/>`
+    return `<path d="${d}" stroke="${color}" stroke-width="${width * u}"${dots} fill="${fill}" fill-rule="evenodd" data-line="${role}"/>`
+  }
+  const text = (arr = [], color, sz, outline = false) =>
+    arr
+      .map(([x, y, value, s = sz, angle = 0]) => {
+        const halo = outline ? `paint-order="stroke" stroke="#fff" stroke-width="${u * 3}"` : ''
+        return `<text x="${numeric(x)}" y="${numeric(y)}" fill="${color}" font-size="${numeric(s) * u}" style="white-space:pre" text-anchor="middle" transform="rotate(${numeric(angle)} ${x} ${y})" ${halo}>${safe(value)}</text>`
+      })
+      .join('')
+  const dot = (pts = []) =>
+    pts
+      .map(
+        ([x, y, r = 2.65]) =>
+          `<circle cx="${numeric(x)}" cy="${numeric(y)}" r="${numeric(r) * u}" fill="#1561d3" stroke="white" stroke-width="${u * 0.66}"/>`,
+      )
+      .join('')
+  const accent = '#cf351e',
+    base = '#173a67',
+    blue = '#1772d9'
+  const spacing = u * (plan.spacing || 14)
+  const hatch = (name, hand) =>
+    `<pattern id="${name}" width="${spacing}" height="${spacing}" patternUnits="userSpaceOnUse" patternTransform="scale(1 ${hand})"><path d="M0 ${spacing}L${spacing} 0 M${-spacing} ${spacing}L0 0 M${spacing} ${spacing}L${2 * spacing} 0" stroke="${base}" stroke-width="${0.79 * u}" stroke-linecap="square"/></pattern>`
+  const head = `<svg data-construction="${index + 1}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">
+ <defs>${hatch('material', 1)}${hatch('neighbor', -1)}${hatch('newMaterial',1).replaceAll(base,accent)}</defs>`
+  const drafts = (plan.drafts || [])
+    .filter(({ from, to }) => from <= index + 1 && to >= index + 1)
+    .map(({ d }) => path(d, '#64829d', 0.76, '', 'none', 'pencil'))
+    .join('')
+  const act = frames[index],
+    show = guides && !act.end
+  const aux = show
+    ? `<g data-guides>${path(act.aux, blue, 0.83, '5 3', 'none', 'guide')}${path(act.line, blue, 0.88, '', 'none', 'guide')}</g>`
     : ''
-  return `<svg data-construction="${step + 1}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true" fill="none">
- ${crop}
- <g fill="#2175ed" fill-opacity=".045" stroke="#2876d5" stroke-width="${unit}">${(f.focus || []).map(frame).join('')}</g>
- ${pen(f.aux, '#4c96db', 0.74, '5 3')}
- ${pen(f.axis, '#8d5e5a', 0.8, '12 3 2 3')}
- ${pen(f.hidden, '#b24843', 1, '6 3')}
- ${pen(f.ink, '#bd2e2c', 1.5)}
- <g fill="#095dcd" stroke="white" stroke-width="${unit * 0.6}">${(f.points || []).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${unit * 2.35}"/>`).join('')}</g></svg>`
+  const retained = new Map()
+  const paint = (s, i) => {
+    const current = i === index && !act.end
+    const color = current ? accent : base
+    return `<g data-feature="${i + 1}" data-active="${current}">
+   ${path(s.patch, 'none', 0, '', '#fff', 'paper')}
+   ${path(s.hatch, 'none', 0, '', current?'url(#newMaterial)':'url(#material)', 'material')}
+   ${path(s.reverseHatch, 'none', 0, '', 'url(#neighbor)', 'neighbor')}
+   ${path(s.axis, '#546881', 0.72, '13 3 1 3', 'none', 'axis')}
+   ${path(s.thin, color, 0.79, '', 'none', 'fine')}
+   ${path(s.double, color, 0.75, '12 3 1 3 1 3', 'none', 'double')}
+   ${path(s.hidden, color, 1.04, '6 3', 'none', 'hidden')}
+   ${path(s.ink, color, plan.width || 1.85, '', 'none', 'contour')}
+   ${path(s.fill, 'none', 0, '', color, 'filled')}
+   ${path(s.cutline, color, 2.35, '', 'none', 'cut')}
+   ${text(s.text, color, 11.5)}
+  </g>`
+  }
+  if (plan.board) retained.set(-1, paint(plan.board, -1))
+  for (let i = 0; i <= index; i++) {
+    const s = frames[i]
+    if (s.clear === true) retained.clear()
+    else for (const j of s.clear || []) retained.delete(j - 1)
+    retained.set(i, paint(s, i))
+  }
+  const focus = show
+    ? `<g data-guides>${path(act.hi, '#1284c4', 2.25, '', 'none', 'focus')}${dot(act.points)}${text(act.labels, '#1258ba', 11.4, true)}</g>`
+    : ''
+  const baseSheet = plan.blank ? '' : renderGiven(plan)
+  return baseSheet + head + drafts + aux + [...retained.values()].join('') + focus + '</svg>'
+}
+
+// The current feature uses native drawing coordinates. Keep temporary zoom out of the user's view history.
+export function featureView(sheet, viewport, width, height) {
+  const svg = sheet.querySelector('svg[data-construction]')
+  if (!svg) return null
+  const area = svg.viewBox.baseVal
+  const active = svg.querySelector('[data-active=true]')
+  const box = (active?.childElementCount ? active : svg.querySelector('[data-guides]:last-child') || svg).getBBox()
+  const w = Math.max(.15, box.width / area.width * 1.24)
+  const h = Math.max(.15, box.height / area.height * 1.24)
+  const zoom = Math.min(5, (viewport.clientWidth-16)/(w*width), (viewport.clientHeight-16)/(h*height))
+  if (!Number.isFinite(zoom) || zoom <= 1.1) return null
+  const center = (mid, size, limit) => {
+    const max = Math.max(0, .5 - limit / (2 * size * zoom))
+    return Math.max(-max, Math.min(max, .5 - mid))
+  }
+  return {
+    zoom,
+    x: center((box.x + box.width / 2) / area.width, width, viewport.clientWidth),
+    y: center((box.y + box.height / 2) / area.height, height, viewport.clientHeight),
+  }
 }

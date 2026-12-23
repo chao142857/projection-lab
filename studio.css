@@ -1280,3 +1280,177 @@ body.focus #context .readerInline {
     border: 0;
   }
 }
+
+/* The active construction and the referenced sheet have separate roles. */
+.stepPicker {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 7px;
+  height: 34px;
+  position: relative;
+  border: 1px solid #dedff1;
+  border-radius: 9px;
+  color: #345487;
+  background: white;
+}
+.stepPicker small {
+  color: inherit;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.stepPicker .ic {
+  width: 14px;
+  height: 14px;
+}
+.stepPicker select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.stepPicker:focus-within {
+  outline: 2px solid #315ddd;
+  outline-offset: 2px;
+}
+.lessonStep {
+  margin: 15px 0;
+}
+.lessonStep > b {
+  font-size: 17px;
+  color: #162c56;
+}
+.lessonStep p {
+  font-size: 15px;
+  line-height: 1.8;
+  margin: 8px 0 15px;
+  color: #334b72;
+}
+.lessonStep strong {
+  color: #2655c9;
+  font-weight: 600;
+  font-size: 13px;
+  margin-right: 8px;
+}
+.lessonStep .checkline {
+  color: #25635e;
+  background: #f1f9f7;
+  padding: 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.lessonStep .checkline strong {
+  color: inherit;
+}
+.constructionKey {
+  display: flex;
+  gap: 15px;
+  flex-wrap: wrap;
+  color: #586881;
+  font-size: 12px;
+  margin: 10px 0 15px;
+}
+.constructionKey span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.constructionKey span:before {
+  content: '';
+  width: 19px;
+  border-top: 2px solid #cf351e;
+}
+.constructionKey span:nth-child(2):before {
+  border-color: #173a67;
+}
+.constructionKey span:nth-child(3):before {
+  border-top: 1.5px dashed #1772d9;
+}
+#context .lessonStep {
+  margin: 0;
+}
+#context .lessonStep > b,
+#context .lessonStep p,
+#context .lessonStep strong {
+  font-size: 14px;
+  display: inline;
+  margin: 0 5px 0 0;
+  line-height: 1.65;
+}
+#context .lessonStep .checkline {
+  padding: 0;
+  background: none;
+}
+#context .microstep {
+  height: auto;
+  max-height: min(18vh, 150px);
+  overflow: auto;
+}
+#context:has(.constructionNav) {
+  max-height: none;
+  flex-shrink: 0;
+}
+@media (max-width: 920px) {
+  .stepPicker {
+    height: 40px;
+  }
+  #context:has(.constructionNav) {
+    gap: 5px;
+  }
+  #context:has(.constructionNav) button {
+    padding: 6px 9px;
+    min-width: 38px;
+  }
+  #context .microstep {
+    max-height: 15vh;
+  }
+}
+@media (max-width: 520px) {
+  #context:has(.constructionNav) > button .ic {
+    display: none;
+  }
+  #context .constructionNav {
+    gap: 3px;
+  }
+  #context:has(.constructionNav) button {
+    padding: 6px 7px;
+  }
+  #context .stepPicker {
+    padding: 0 5px;
+  }
+}
+
+@media print {
+  #print .printDrawing {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    margin: 15px auto;
+    break-inside: avoid;
+  }
+  #print .printDrawing img {
+    margin: 0;
+    max-width: 100%;
+  }
+  #print .printDrawing > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+
+
+#tools .extras [data-go=detail] { gap:3px; color:#2454cd; white-space:nowrap; min-height:36px; background:#eef4ff }
+#tools .extras [data-go=detail][aria-pressed=true] { background:#234cc3; color:white }
+@media (max-width:1100px) {
+  #tools .extras [data-go=detail] { min-height:44px }
+}
+@media (max-width: 700px) {
+  #tools .extras [data-go=detail] { padding: 5px; font-size:13px }
+  #tools .extras [data-go=detail] .ic { display:none }
+}

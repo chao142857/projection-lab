@@ -31,15 +31,25 @@ async function fromPass(input) {
   )
   return keyFor(await unlock(bytes(config.wrapped), 'wrap', kek))
 }
+function attachCourse(doc, book) {
+  if (book.version !== 2) throw Error('请刷新题库')
+  doc.constructions = book.lessons
+  doc.models = { ...doc.models, ...book.models }
+  return doc
+}
+export async function cadBytes(name, signal, key = master) {
+  if (!/^(?:index|[a-f0-9]{20})$/.test(name)) throw Error('Invalid geometry id')
+  if (privateBuild) return take('cad/' + name + (name === 'index' ? '.json' : '.bin'), signal)
+  const body = await unlock(await take('cad/' + name + '.dat', signal), 'cad/' + name, key)
+  return new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+}
 async function indexFor(key) {
   const compressed = await unlock(await take('vault/index.dat'), 'index', key)
   const doc = await new Response(
     new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')),
   ).json()
-  const packed = await unlock(await take('annotations.dat'), 'annotations-v1', key)
-  doc.annotations = await new Response(
-    new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')),
-  ).json()
+  const book = await new Response(await cadBytes('index', null, key)).json()
+  attachCourse(doc, book)
   contents = doc
   assets = doc.assets
   master = key
@@ -79,8 +89,7 @@ export async function openLibrary() {
   if (privateBuild) {
     const data = await fetch('./data.json').then((r) => r.json())
     const { spec } = await import('./three/spec.js')
-    const annotations = await fetch('./annotations.json').then((r) => r.json())
-    return { data, models: spec, annotations }
+    return attachCourse({ data, models: spec }, await new Response(await cadBytes('index')).json())
   }
   const form = document.querySelector('#unlock'),
     msg = document.querySelector('#message'),

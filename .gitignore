@@ -17,3 +17,6 @@ tmp/
 bank/
 annotations.json
 review/
+
+/cad/*.json
+/cad/*.new

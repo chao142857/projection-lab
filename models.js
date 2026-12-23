@@ -1,8 +1,10 @@
-// All model assets are local. See source/models/build.py for solid construction.
+// Mesh components and optional rigid placements use the current exercise coordinate system.
 import * as T from './three/three.module.min.js'
 import { OrbitControls } from './three/OrbitControls.js'
 import { library } from './main.js'
-import { resource } from './library.js'
+import { surfaceMarks } from './surface-marks.js'
+import { mountDrawing } from './drawing-space.js'
+import { resource, cadBytes } from './library.js'
 const spec = library.models
 
 export const models = Object.fromEntries(Object.entries(spec).map(([id, d]) => [id, d.tip]))
@@ -16,6 +18,8 @@ const css = `
 .mx-root button[aria-pressed=true]{color:#224dc6;background:#e2ebff;font-weight:600}
 .mx-root button[data-mx=cut][aria-pressed=true]{color:#a34c13;background:#fff0df}
 .mx-root svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
+.mx-roll{display:flex;gap:10px;margin:6px 14px 0;align-items:center;font-size:12px;white-space:nowrap;color:#344f78}.mx-roll input{min-width:40px;height:26px;flex:1;accent-color:#285cdf}.mx-roll output{font-variant-numeric:tabular-nums;min-width:115px}
+.mx-part{background:#f0f5ff;border-radius:9px;padding:3px 6px;display:flex;align-items:center;gap:5px;font-size:12px;color:#466191}.mx-part select{max-width:153px;border:0;color:#164792;background:#fff;border-radius:6px;font-size:13px;padding:5px 7px;min-height:30px}
 .mx-cut{background:#f8faf9;border-radius:9px;margin:7px 12px 0;padding:5px 8px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:center}
 .mx-cut[hidden],.mx-root [hidden]{display:none!important}
 .mx-cut input{min-width:52px;flex:1;accent-color:#c36a25;padding:0;cursor:pointer;height:24px;background:none;border:0}
@@ -25,6 +29,9 @@ const css = `
 .mx-body{position:relative;flex:1;min-height:0;overflow:hidden;user-select:none;margin:4px;touch-action:none}
 .mx-body canvas{position:absolute;inset:0;display:block;width:100%;height:100%;outline:none;touch-action:none;cursor:grab}
 .mx-body canvas:active{cursor:grabbing}
+.mx-root .mx-body .mx-marks{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;stroke:none;fill:none}
+.mx-state,.mx-axes,.mx-zooms{z-index:1}
+.mx-root button:disabled{cursor:default;opacity:.55}
 .mx-state{position:absolute;top:10px;left:13px;display:inline-flex;align-items:center;gap:6px;pointer-events:none;font-size:11px;color:#617e85;border-radius:5px;background:#ffffffcc;padding:2px 4px}
 .mx-state:before{content:'';width:6px;height:6px;border-radius:100%;background:#55b798}
 .mx-error{padding:16px;max-width:480px;line-height:1.8;margin:auto;text-align:center}
@@ -69,12 +76,15 @@ const axisDefs = [
 const V = T.Vector3
 const viewerCache = new Map()
 
-async function loadMesh(id, source) {
-  const cached = viewerCache.get(id)
+async function readPart(id, source, asset) {
+  const cacheKey = asset || id
+  const cached = viewerCache.get(cacheKey)
   if (cached) return cached
-  const bytes = await resource('three/mesh/' + id + '.bin', source.signal)
-  const [vertices, count, edges, version] = new Uint32Array(bytes, 0, 4)
-  if (version !== 1 || (4 + vertices * 6 + count + edges) * 4 !== bytes.byteLength)
+  const bytes = asset
+    ? await cadBytes(asset, source.signal)
+    : await resource('three/mesh/' + id + '.bin', source.signal)
+  const [vertices, count, edges, format] = new Uint32Array(bytes, 0, 4)
+  if (format !== 1 || (4 + vertices * 6 + count + edges) * 4 !== bytes.byteLength)
     throw new Error('几何文件数据不完整')
   const data = {
     positions: new Float32Array(bytes, 16, vertices * 6),
@@ -82,14 +92,46 @@ async function loadMesh(id, source) {
     edges: new Uint32Array(bytes, 16 + vertices * 24 + count * 4, edges),
   }
   if (viewerCache.size >= 8) viewerCache.delete(viewerCache.keys().next().value)
-  viewerCache.set(id, data)
+  viewerCache.set(cacheKey, data)
   return data
+}
+
+async function loadMesh(id, source, version = 0) {
+  const def = version ? spec[id].versions[version-1] : spec[id]
+  if(!def.components) return readPart(id, source, def.mesh)
+  const loaded = new Map()
+  const parts = await Promise.all(def.components.map(part=>{
+    if(!loaded.has(part.mesh)) loaded.set(part.mesh,readPart(id,source,part.mesh))
+    return loaded.get(part.mesh)
+  }))
+  const size = key => parts.reduce((n,p)=>n+p[key].length,0)
+  const positions = new Float32Array(size('positions')), colors = new Float32Array(positions.length/2)
+  const tri = new Uint32Array(size('tri')), edges = new Uint32Array(size('edges'))
+  const ranges=[]
+  let point=0,index=0,edge=0
+  for (const [j,raw] of parts.entries()){
+    const entry=def.components[j],shift=new V(...(entry.shift||[0,0,0]))
+    const [a,b,c]=(entry.rot||[0,0,0]).map(n=>n*Math.PI/180)
+    const rotate=new T.Matrix4().makeRotationFromEuler(new T.Euler(a,b,c,'ZYX'))
+    const color=new T.Color(entry.color), tip=new V()
+    for(let i=0;i<raw.positions.length;i+=6){
+      tip.fromArray(raw.positions,i).applyMatrix4(rotate).add(shift).toArray(positions,6*point+i)
+      tip.fromArray(raw.positions,i+3).applyMatrix4(rotate).toArray(positions,6*point+i+3)
+      color.toArray(colors,3*point+i/2)
+    }
+    ranges.push({first:index,count:raw.tri.length,color,start:point*6,end:point*6+raw.positions.length})
+    for(const n of raw.tri)tri[index++]=n+point
+    for(const n of raw.edges)edges[edge++]=n+point
+    point+=raw.positions.length/6
+  }
+  return {positions,colors,tri,edges,ranges}
 }
 function buildGeometry(data) {
   const geom = new T.BufferGeometry()
   const buffer = new T.InterleavedBuffer(data.positions, 6)
   geom.setAttribute('position', new T.InterleavedBufferAttribute(buffer, 3, 0))
   geom.setAttribute('normal', new T.InterleavedBufferAttribute(buffer, 3, 3))
+  if(data.colors) geom.setAttribute('color',new T.BufferAttribute(data.colors,3))
   geom.setIndex(new T.BufferAttribute(data.tri, 1))
   geom.computeBoundingBox()
   const edges = new T.BufferGeometry()
@@ -122,19 +164,57 @@ function release(r) {
   } else r.dispose()
 }
 
-export function mount(container, id, saved, onChange, onError) {
+export function mount(container, id, saved, onChange, onError, guided = null) {
+  if (spec[id]?.drawing) return mountDrawing(container,spec[id],saved,onChange,css,btn)
+  let exit
+  function switchTo(n, state, cut = null) {
+    exit?.()
+    exit = mountScene(container, id, state, (x) => onChange({ ...x, version: n }), onError, n, switchTo, cut)
+  }
+  const v = guided?.startsWith('v') ? Number(guided.slice(1)) + 1 : saved?.version || 0
+  switchTo(v <= (spec[id].versions?.length || 0) ? v : 0, saved, guided)
+  return () => exit?.()
+}
+// Some exercises supply a known oblique face. Its actual normal defines both a view
+// and the direction of the movable section. Use extrema of the current mesh.
+function variantSlope(def, version) {
+  const n = (version && def.versions[version-1].slope) || def.slope
+  return n?.length === 3 ? new V(...n).normalize() : null
+}
+function mountScene(container, id, saved, onChange, onError, version, switchTo, guided) {
   const def = spec[id]
   if (!def) return () => {}
   const root = document.createElement('div')
   root.className = 'mx-root'
-  const stops = def.cuts || []
+  const stops = version ? [] : def.cuts || []
+  const slope = variantSlope(def, version)
+  const surface = version ? null : def.surface
+  const variant = version ? def.versions[version - 1] : null
+  const geometryLabel =
+    def.unit === 'mm'
+      ? '按标注毫米建模'
+      : def.unit === '图上单位'
+        ? '图上等比例 · 未标实际尺寸'
+        : def.unit || '比例示意'
+  const drive=version ? null : def.drive
+  const leadScrew = drive?.type === 'leadScrew'
+  const versionPicker = def.versions?.length > 3
+    ? '<label class="mx-part">部件<select aria-label="选择模型或部件" data-variant></select></label>'
+    : def.versions
+    ? '<div class="mx-group">' +
+      [def.primary || '完整模型', ...def.versions.map((v) => v.name)]
+        .map((n, i) => btn('variant' + i, n))
+        .join('') +
+      '</div>'
+    : ''
   root.innerHTML = `<style>${css}</style>
     <div class="mx-row">
-      <div class="mx-group" role="group" aria-label="观察方向">${btn('iso', '轴测')}${btn('front', '主视')}${btn('top', '俯视')}${btn('left', '左视')}</div>
-      <div class="mx-group" role="group" aria-label="模型显示">${btn('alpha', '透明')}${btn('cut', '剖切')}${btn('reset', '', 'reset', '重置模型')}</div>
-    </div>
+      <div class="mx-group" role="group" aria-label="观察方向">${btn('iso', '轴测')}${btn('front', '主视')}${btn('top', '俯视')}${btn('left', '左视')}${def.rear ? btn('rear', def.rear) : ''}${slope ? btn('slope','正对斜面') : ''}</div>
+      <div class="mx-group" role="group" aria-label="模型显示">${surface?btn('marks','点线','','显示或隐藏表面标记，剖切时暂停显示'):''}${btn('alpha', '透明')}${btn('cut', '剖切')}${btn('reset', '', 'reset', '重置模型')}</div>
+    ${versionPicker}</div>
+    ${drive?`<label class="mx-roll"><span>${leadScrew?'转动螺杆':'小轮转角'}</span><input type="range" min="0" max="${drive.maximum||360}" step="${drive.increment||.5}" value="0" aria-label="${leadScrew?'螺杆转数':'小齿轮转角'}"><output></output></label>`:''}
     <div class="mx-cut" hidden>
-      <select aria-label="切面方向"><option value="z">前后切</option><option value="x">左右切</option><option value="y">上下切</option></select>
+      <select aria-label="切面方向"><option value="z">前后切</option><option value="x">左右切</option><option value="y">上下切</option>${slope ? '<option value="slope">平行斜面</option>' : ''}</select>
       <input type="range" min="0.1" max="99.9" step="0.01" value="50" aria-label="剖切位置">
       <output>50%</output>${btn('reverse', '', 'reverse', '反向保留')}${btn('mid', '居中')}${btn('slice', '仅断面')}
       ${stops.map(([name], i) => btn('stop' + i, name)).join('')}
@@ -145,16 +225,22 @@ export function mount(container, id, saved, onChange, onError) {
       <svg class="mx-axes" viewBox="-42 -42 84 84" aria-hidden="true">${axisDefs.map(([name, color]) => '<g><path stroke="' + color + '" stroke-width="1.7"/><text text-anchor="middle" dy=".36em" fill="' + color + '">' + name + '</text></g>').join('')}<circle r="2.5" fill="#294e55" stroke="none"/></svg>
       <div class="mx-zooms">${btn('plus', '', 'plus', '放大模型')}${btn('fit', '', 'fit', '适合窗口')}${btn('minus', '', 'minus', '缩小模型')}</div>
     </div>
-    <div class="mx-caption">单平面几何演示 · 尺寸与规定画法以题图为准</div>`
+    <div class="mx-caption"><strong>${geometryLabel}</strong>${variant?.caption || def.caption || (surface && '括号与虚线表示受遮挡的点、线。剖切时暂停标记。') || '单平面剖切显示实际截到的材料。规定画法见逐步讲解。'}</div>`
   container.append(root)
   const $ = (s) => root.querySelector(s)
+  const picker=$('[data-variant]')
+  if(picker){
+    for(const title of [def.primary||'完整模型',...def.versions.map(p=>p.name)])picker.add(new Option(title))
+    picker.selectedIndex=version
+    picker.addEventListener('change',()=>switchTo(picker.selectedIndex,null))
+  }
   const body = $('.mx-body')
   let stopped = false
   const controller = new AbortController()
   let cleanup = () => {}
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'dblclick'])
     root.addEventListener(type, (e) => e.stopPropagation(), { passive: true })
-  loadMesh(id, controller)
+  loadMesh(id, controller, version)
     .then((data) => {
       if (stopped) return
       const renderer = borrow()
@@ -164,6 +250,11 @@ export function mount(container, id, saved, onChange, onError) {
       body.prepend(canvas)
       $('.mx-loading').hidden = true
       const { geom, edges, scale, center, dimensions } = buildGeometry(data)
+      if (leadScrew) {
+        const extra = drive.maximum * drive.lead
+        center.x -= extra / 2
+        dimensions.x += extra * scale
+      }
       const camera = new T.OrthographicCamera(-2, 2, 2, -2, 0.02, 40)
       camera.position.set(0, 0, 6)
       const controls = new OrbitControls(camera, canvas)
@@ -177,7 +268,8 @@ export function mount(container, id, saved, onChange, onError) {
       const clip = new T.Plane(new V(0, 0, -1), 4)
       const planes = [clip]
       const meshMat = new T.MeshStandardMaterial({
-        color: 0x86acfa,
+        color: data.colors ? 0xffffff : 0x86acfa,
+        vertexColors: Boolean(data.colors),
         roughness: 0.66,
         metalness: 0.13,
         side: T.DoubleSide,
@@ -196,6 +288,8 @@ export function mount(container, id, saved, onChange, onError) {
       setTransform(mesh)
       setTransform(edge)
       main.add(mesh, edge)
+      const drawMarks=surface ? surfaceMarks(body,surface,mesh,camera,data) : null
+      let marks=saved?.marks??true
       edge.renderOrder = 4
       main.add(new T.HemisphereLight(0xe4f6ff, 0x90a9b8, 1.45))
       const light = (x, y, z, col, i) => {
@@ -231,16 +325,20 @@ export function mount(container, id, saved, onChange, onError) {
         return m
       })
       const capGeo = new T.PlaneGeometry(5, 5)
+      const cutShade = new T.Color(0.99,0.52,0.185)
       const capMat = new T.ShaderMaterial({
+        uniforms: { shade:{value:cutShade},hand:{value:1} },
         vertexShader:
           'varying vec2 q;void main(){q=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
         fragmentShader: `varying vec2 q;
+      uniform vec3 shade;
+      uniform float hand;
       void main(){
-        float d=(q.x+q.y)*13.0;
+        float d=(q.x+hand*q.y)*13.0;
         float w=max(0.001,fwidth(d));
         float v=abs(fract(d+0.5)-0.5);
         float h=1.0-smoothstep(0.0,w*1.45,v);
-        gl_FragColor=vec4(mix(vec3(0.99,0.52,0.185),vec3(0.58,0.142,0.04),h),1.0);
+        gl_FragColor=vec4(mix(shade,shade*0.35,h),1.0);
         #include <colorspace_fragment>
       }`,
         stencilWrite: true,
@@ -265,25 +363,88 @@ export function mount(container, id, saved, onChange, onError) {
         raf = 0,
         framing = 2.7
       const slider = $('.mx-cut input'),
-        output = $('output'),
-        select = $('select')
-      const armed = (k, value) => $('[data-mx="' + k + '"]').setAttribute('aria-pressed', String(value))
+        output = $('.mx-cut output'),
+        select = $('.mx-cut select')
+      const armed = (k, value) => $('[data-mx="' + k + '"]')?.setAttribute('aria-pressed', String(value))
       const groups = [...root.querySelectorAll('.mx-axes g')]
       const dirs = { iso: [-1, 0.85, 1.35], front: [0, 0, 1], top: [0, 1, 0.000001], left: [-1, 0, 0] }
       const labels = { iso: '轴测', front: '主视', top: '俯视', left: '左视' }
+      if (def.rear) {
+        dirs.rear = [0, 0, -1]
+        labels.rear = def.rear
+      }
+      let lo = Infinity, hi = -Infinity
+      if (slope) {
+        dirs.slope = slope.toArray()
+        labels.slope = '正对斜面'
+        const pt = new V()
+        const positions = geom.getAttribute('position')
+        for (let i=0; i<positions.count; i++) {
+          const q = pt.fromBufferAttribute(positions,i).sub(center).dot(slope)*scale
+          lo = Math.min(lo,q)
+          hi = Math.max(hi,q)
+        }
+      }
       function placePlane() {
         const normal = new V()
-        normal[axis] = sign * (axis === 'x' ? 1 : -1)
         const place = new V()
-        place[axis] = dimensions[axis] * (pct / 100 - 0.5)
+        if (axis === 'slope' && slope) {
+          normal.copy(slope).multiplyScalar(-sign)
+          place.copy(slope).multiplyScalar(lo+(hi-lo)*pct/100)
+        } else {
+          normal[axis] = sign * (axis === 'x' ? 1 : -1)
+          place[axis] = dimensions[axis] * (pct / 100 - 0.5)
+        }
         cap.position.copy(place)
         cap.quaternion.setFromUnitVectors(new V(0, 0, 1), normal)
         clip.setFromNormalAndCoplanarPoint(normal, place)
         if (!cut) clip.constant = 8
       }
+      const rollInput=$('.mx-roll input')
+      const unturned=drive?data.positions.slice():null
+      function rollTo(value) {
+        if(!rollInput)return
+        rollInput.value=String(value)
+        const angle=Number(rollInput.value)
+        if (leadScrew) {
+          const [carriage, spindle] = data.ranges
+          const turn = -angle * Math.PI * 2
+          const cs = Math.cos(turn), sn = Math.sin(turn)
+          for (let j = carriage.start; j < carriage.end; j += 6) {
+            data.positions[j] = unturned[j] - drive.lead * angle
+          }
+          for (let j = spindle.start; j < spindle.end; j += 3) {
+            const offset = j % 6 === 0 ? drive.height : 0
+            const y = unturned[j+1] - offset, z = unturned[j+2]
+            data.positions[j+1] = cs*y - sn*z + offset
+            data.positions[j+2] = sn*y + cs*z
+          }
+          geom.getAttribute('position').data.needsUpdate = true
+          $('.mx-roll output').textContent = angle + ' 圈 · 左移 ' + angle * drive.lead + ' mm'
+          return
+        }
+        for(const [part,range] of data.ranges.entries()){
+          const [centerY,factor]=drive.members[part]
+          const turn=angle*factor*Math.PI/180
+          const cs=Math.cos(turn),sn=Math.sin(turn)
+          for(let j=range.start;j<range.end;j+=3){
+            const off=j%6===0?centerY:0
+            const y=unturned[j+1]-off,z=unturned[j+2]
+            data.positions[j+1]=y*cs-z*sn+off
+            data.positions[j+2]=y*sn+z*cs
+          }
+        }
+        geom.getAttribute('position').data.needsUpdate=true
+        $('.mx-roll output').textContent=angle+'° · 大轮 '+(angle*drive.ratio).toFixed(1)+'°'
+      }
+      if(rollInput){
+        rollTo(saved?.angle||0)
+        rollInput.addEventListener('input',()=>{rollTo(rollInput.value);invalidate()})
+      }
       function persist() {
         const state = {
           position: camera.position.toArray(),
+          ...(surface?{marks}:{}),
           target: controls.target.toArray(),
           zoom: camera.zoom,
           view,
@@ -294,6 +455,7 @@ export function mount(container, id, saved, onChange, onError) {
           axis,
           pct,
           framing,
+          angle: rollInput?Number(rollInput.value):undefined,
           aspect: camera.right / camera.top,
         }
         onChange?.(state)
@@ -305,9 +467,25 @@ export function mount(container, id, saved, onChange, onError) {
         renderer.clear(true, true, true)
         if (!slice) renderer.render(main, camera)
         if (cut) {
-          renderer.render(mask, camera)
-          renderer.render(closure, camera)
+          if(data.ranges){
+            // A stencil pass per component preserves a visible interface at contact.
+            const tint = new T.Color(1,0.52,0.185)
+            for(const [i,r] of data.ranges.entries()){
+              renderer.clearStencil()
+              geom.setDrawRange(r.first,r.count)
+              renderer.render(mask,camera)
+              cutShade.copy(r.color).lerp(tint,0.33)
+              capMat.uniforms.hand.value=i%2?-1:1
+              capMat.uniformsNeedUpdate=true
+              renderer.render(closure,camera)
+            }
+            geom.setDrawRange(0,Infinity)
+          }else{
+            renderer.render(mask,camera)
+            renderer.render(closure,camera)
+          }
         }
+        drawMarks?.(marks && !cut, view)
         const r = camera.quaternion.clone().invert()
         for (let i = 0; i < 3; i++) {
           const v = new V().setComponent(i, 1).applyQuaternion(r)
@@ -331,7 +509,7 @@ export function mount(container, id, saved, onChange, onError) {
       }
       function fitCamera(aspect, enlargeOnly = false) {
         const rect = dimensions.clone()
-        if (slice) rect[axis] = 0
+        if (slice && axis !== 'slope') rect[axis] = 0
         camera.updateMatrixWorld(true)
         const inv = camera.matrixWorldInverse.elements
         const span = (index) =>
@@ -352,20 +530,23 @@ export function mount(container, id, saved, onChange, onError) {
       }
       function refresh() {
         for (const k in dirs) armed(k, view === k)
+        if (def.versions) for (let j = 0; j <= def.versions.length; j++) armed('variant' + j, j === version)
         armed('alpha', alpha)
+        if(surface){
+          armed('marks',marks && !cut)
+          $('[data-mx="marks"]').disabled=cut
+        }
         armed('cut', cut)
         armed('slice', slice)
         armed('reverse', sign < 0)
-        stops.forEach(([, p], j) => armed('stop' + j, cut && def.axis === axis && Math.abs(p - pct) < 0.01))
+        stops.forEach(([, p, ax], j) => armed('stop' + j, cut && (ax||def.axis) === axis && Math.abs(p - pct) < 0.01))
         select.value = axis
         slider.value = pct
         output.textContent = Math.round(pct) + '%'
         $('.mx-cut').hidden = !cut
         $('[data-mx="alpha"]').disabled = slice
         $('.mx-state').textContent =
-          (slice ? '几何断面' : cut ? '剖切' : alpha ? '透明' : '正交投影') +
-          ' · ' +
-          (labels[view] || '自由')
+          (slice ? '几何断面' : cut ? '剖切' : alpha ? '透明' : '正交投影') + ' · ' + (labels[view] || '自由')
         placePlane()
         meshMat.opacity = alpha ? 0.31 : 1
         meshMat.transparent = alpha
@@ -385,7 +566,7 @@ export function mount(container, id, saved, onChange, onError) {
           let dir = dirs[view] || dirs.iso
           if (view === 'iso' && id === '12.4') dir = [1, 1, 1.2]
           if (slice) {
-            view = { x: 'left', y: 'top', z: 'front' }[axis]
+            view = { x: 'left', y: 'top', z: 'front', slope:'slope' }[axis]
             dir = dirs[view]
           }
           camera.position
@@ -411,14 +592,20 @@ export function mount(container, id, saved, onChange, onError) {
         resize()
       }
       function act(k) {
+        if (k.startsWith('variant')) {
+          const index = Number(k.slice(7))
+          if (index !== version) switchTo(index, null)
+          return
+        }
         if (Object.hasOwn(dirs, k)) {
           if (slice) slice = false
           look(k)
           return
         }
         if (k.startsWith('stop')) {
-          axis = def.axis
+          axis=stops[+k.slice(4)][2]||def.axis
           pct = stops[+k.slice(4)][1]
+          sign=stops[+k.slice(4)][3]||1
           refresh()
           if (slice) look()
           return
@@ -430,6 +617,10 @@ export function mount(container, id, saved, onChange, onError) {
             camera.zoom = 1
             controls.update()
             resize()
+            break
+          case 'marks':
+            marks = !marks
+            refresh()
             break
           case 'alpha':
             alpha = !alpha
@@ -457,6 +648,8 @@ export function mount(container, id, saved, onChange, onError) {
             invalidate()
             break
           case 'reset':
+            rollTo(0)
+            marks = true
             cut = alpha = slice = false
             axis = def.axis
             sign = 1
@@ -520,6 +713,14 @@ export function mount(container, id, saved, onChange, onError) {
         controls.update()
         refresh()
         resize()
+      } else if (guided === 'slope' && slope) {
+        look('slope')
+      } else if (guided !== null && stops[+guided]) {
+        cut = true
+        axis=stops[+guided][2]||def.axis
+        pct = stops[+guided][1]
+        sign=stops[+guided][3]||1
+        look('iso')
       } else look('iso')
     })
     .catch((e) => {

@@ -1,7 +1,7 @@
 import { normalized, guideCrop } from './lessons.js'
 import { library } from './main.js'
 import { privateBuild, resolveURL, openDocument } from './library.js'
-import { staged, reveal, specific, renderPlan } from './overlays.js'
+import { renderConstruction, renderGiven, featureView } from './overlays.js'
 const $ = (x) => document.querySelector(x),
   $$ = (x) => [...document.querySelectorAll(x)]
 const symbols = {
@@ -30,6 +30,7 @@ const symbols = {
   plus: 'M5 12H19M12 5V19',
   minus: 'M5 12H19',
   fit: 'M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15M9 9H15V15H9Z',
+  locate: 'M4 8V4H8M16 4H20V8M20 16V20H16M8 20H4V16M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12M12 10V14M10 12H14',
   full: 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15',
   pen: 'M3 21L4 16L17 3L21 7L8 20ZM14 6L18 10',
   move: 'M12 2V22M2 12H22M8 6L12 2L16 6M8 18L12 22L16 18M6 8L2 12L6 16M18 8L22 12L18 16',
@@ -56,7 +57,7 @@ const tags = ['未学', '学习中', '已掌握', '需重做'],
   types = { separate: '独立练习', copy: '照图复画', photo: '原始题图', rebuild: '重构练习' },
   stars = (n) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`,
   meaning = ['', '暂未发现直接关联', '前置知识', '考法相同', '同结构变式', '原图或高度一致']
-const data = normalized(library.data, library.annotations),
+const data = normalized(library.data, library.constructions),
   { items, chapters, exams, refs } = data,
   { papers, questions, links } = exams
 let viewer
@@ -176,6 +177,7 @@ window.addEventListener('pagehide', flushViews)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flushViews()
 })
+const modelLabel = (i) => library.models[i.id]?.flat ? '平面模型' : library.models[i.id]?.drawing ? '空间关系' : '可旋转模型'
 const solidModes = (i) =>
   [viewer?.models[i.id] && 'model', i.book?.solid && i.book.image && 'book'].filter(Boolean)
 function spatialMode() {
@@ -192,7 +194,8 @@ const filterNames = {
   wrong: '错题',
   watch: '待核与提示',
   model: '可旋转模型',
-  guide: '详细讲义',
+  guide: '参考讲义',
+  built: '逐步讲解',
 }
 function normalNumber(value) {
   const clean = value.normalize('NFKC').toLowerCase().replace(/\s/g, '')
@@ -213,8 +216,9 @@ const results = () => {
             fav: rec(i.id).fav,
             wrong: state(i.id) === 3,
             watch: i.warning || !i.book.confirmed,
-            model: viewer?.models[i.id],
+            model: viewer?.models[i.id] && !library.models[i.id].flat,
             guide: i.guide,
+            built: !!i.plan,
           }[filter],
       )
   if (search.trim()) {
@@ -307,6 +311,9 @@ function go(k, m = 'q') {
   blank = false
   open = q.ch
   step = idx = slide = 0
+  helpers = true
+  lessonCut = null
+  returnToStep = false
   mode = m
   tab = 'learn'
   hidePanel()
@@ -343,14 +350,13 @@ function setmode(m) {
     if (!m) return
   } else if (m === 'solid') m = 'book'
   if ((m === 'model' || m === 'book') && !solidModes(q).includes(m)) return
-  if (
-    (m === 'drawing' && !q.book.drawingImage) ||
-    (m === 'guide' && !q.guide) ||
-    (m === 'steps' && !q.steps.length)
-  )
+  if ((m === 'drawing' && !q.book.drawingImage) || (m === 'guide' && !q.guide) || (m === 'steps' && !q.plan))
     return
   if (mode === m && !blank && idx === 0 && tab === 'learn') return
   if (m === 'model' || m === 'book') saveView('space.' + q.id, m)
+  if (mode === 'steps' && (m === 'book' || m === 'model')) returnToStep = true
+  if (m !== 'model') lessonCut = null
+  if (!['book', 'model'].includes(m)) returnToStep = false
   blank = false
   mode = m
   idx = 0
@@ -410,8 +416,8 @@ function head() {
       `<div class="spacer"></div>${B('panel', mock ? '答题卡' : '关联作业', 'list', 'mobile')}`
     : [
         ['q', '原题', 'file'],
-        ...(solidModes(q).length ? [['book', '立体理解', 'cube']] : []),
-        ['steps', '逐步讲解', 'layers'],
+        ...(solidModes(q).length ? [['book', library.models[q.id]?.flat ? '平面构造' : '立体理解', 'cube']] : []),
+        ...(q.plan ? [['steps', '逐步讲解', 'layers']] : []),
         ['answer', '教师答案', 'eye'],
       ]
         .map(([k, n, i]) =>
@@ -472,14 +478,34 @@ function linkCard(x) {
     p = paper(e.paper)
   return `<div class="examcard"><div class="minor">${p.name}</div><b>第 ${e.no} 题 · ${e.points} 分</b><div>${stars(x.stars)} <span class="minor">${meaning[x.stars]}</span></div>${detail('作业与试卷的变化', x.diff) + detail('还需补练', x.extra)}${B('exam:' + x.exam, p.hasAnswers ? '查看原图（含解答）' : '查看试卷原图', 'file', 'link full')}</div>`
 }
-function lessonKind(q) {
-  if (q.plan) return q.plan.kind
-  if (staged(q.id)) return '答案分区展示'
-  if (q.layer) return '逐步文字 · 图层辅助'
-  return '逐步文字'
+let helpers = true,
+  lessonCut = null,
+  returnToStep = false
+function constructionNav() {
+  const f = q.plan.frames[step]
+  const hasAux = ['aux', 'hi', 'points', 'labels', 'line'].some((k) => f[k])
+  const entries = q.steps
+    .map(
+      ([title], i) => `<option value="${i}" ${step === i ? 'selected' : ''}>${i + 1}　${esc(title)}</option>`,
+    )
+    .join('')
+  const label = step === q.steps.length - 1 ? '核对答案' : '下一步'
+  return `<div class="row lessonNav constructionNav" aria-label="分步作图">
+ ${B('step:' + (step - 1), '', 'left', 'outline', '上一步', step ? '' : 'disabled')}
+ <label class="stepPicker"><small>${step + 1} / ${q.steps.length}</small>${ic('down')}<select aria-label="跳到指定步骤" id="stepIndex">${entries}</select></label>
+ ${B('step:' + (step + 1), label, step === q.steps.length - 1 ? 'eye' : 'next', 'primary')}
+ </div>${hasAux ? B('helpers', '辅助线', 'layers', helpers ? 'on' : 'outline', '显示或隐藏辅助线', `aria-pressed="${helpers}"`) : ''}${f.cut && viewer?.models[q.id] ? B('showcut', f.cut === 'slope' ? '正视斜面' : f.cut[0] === 'v' ? '对照模型' : '看切面', 'cube', 'outline') : ''}`
+}
+function teachingFrame() {
+  const f = q.plan.frames[step]
+  return `<div class="lessonStep"><b>${esc(f.title)}</b><p>${esc(f.action)}</p>${f.why ? '<p class="reason"><strong>为什么</strong>' + esc(f.why) + '</p>' : ''}${f.check ? '<p class="checkline"><strong>自查</strong>' + esc(f.check) + '</p>' : ''}</div>`
+}
+function stepIndex() {
+  if (!q.plan) return '<p class="minor">本题的几何构造正在重建。可先独立作图，再核对教师原图。</p>'
+  return `<div class="row stageHeading"><b>${esc(q.plan.kind)}步骤</b><small>共 ${q.steps.length} 步</small></div><div class="steps">${q.steps.map(([t], i) => `<button class="step" data-go="step:${i}"><span class="numbers">${i + 1}</span>${esc(t)}<div class="spacer"></div>${ic('right')}</button>`).join('')}</div>${B('step:0', '从第一步开始', 'next', 'primary full learnStart')}`
 }
 function guideLabel(g) {
-  return g.file === 'ref/g2.pdf' ? '取尺图解' : '逐线图解'
+  return '参考讲义 · 独立版式'
 }
 function guideBody(g) {
   const info = g.slides[slide]
@@ -502,38 +528,28 @@ function coach() {
   else {
     const model = viewer?.models[q.id]
     if (mode === 'q') {
-      const usePreview = model && q.ch !== 6 && q.task.length < 65
-      html = `<div class="brief"><div><div class="purpose"><span class="goal">${ic('fit')}</span>本题任务</div><p>${q.task}</p>${q.type === 'separate' ? '' : '<span class="kind">' + types[q.type] + '</span>'}</div>${usePreview ? '<div class="partThumb"><canvas width="340" height="300" id="thumb"></canvas></div>' : ''}</div>${q.type === 'rebuild' ? '<p class="minor">依据现有图样重构。若缺少尺寸，以练习结构和投影为主。</p>' : ''}<div class="row stageHeading"><b>解题步骤</b><small>共 ${q.steps.length} 步</small></div><div class="steps">${q.steps.map(([t], i) => `<button class="step" data-go="step:${i}"><span class="numbers">${i + 1}</span>${t}<div class="spacer"></div>${ic('right')}</button>`).join('')}</div>${B('step:0', '开始' + lessonKind(q).split(' · ')[0], 'next', 'primary full learnStart')}`
+      const usePreview = model && !library.models[q.id].drawing && q.ch !== 6 && q.task.length < 65
+      html = `<div class="brief"><div><div class="purpose"><span class="goal">${ic('fit')}</span>本题任务</div><p>${q.task}</p>${q.type === 'separate' ? '' : '<span class="kind">' + types[q.type] + '</span>'}</div>${usePreview ? '<div class="partThumb"><canvas width="340" height="300" id="thumb"></canvas></div>' : ''}</div>${q.type === 'rebuild' ? '<p class="minor">依据现有图样重构。若缺少尺寸，以练习结构和投影为主。</p>' : ''}${stepIndex()}`
       if (g)
-        html += `<div class="library shortcuts">${B('mode:guide', guideLabel(g) + ' · ' + g.slides.length + ' 步', 'book', 'link')}</div>`
+        html += `<div class="library shortcuts">${B('mode:guide', '参考讲义 · ' + g.slides.length + ' 页', 'book', 'link')}</div>`
       html += `<div class="sep"></div><button class="row full" data-go="tab:links" style="padding:0"><b>往年卷关联</b>${stars(q.stars)}${ic('right')}</button><small>${meaning[q.stars]}${q.links.length ? ' · ' + q.links.length + ' 道卷题' : ''}</small>`
     } else if (mode === 'steps') {
-      const [title, body] = q.steps[step]
-      html = `<div class="sub">${lessonKind(q)}</div>${detail(title, body)}`
-      if (q.plan) {
-        const caption = q.plan.frames[step].final
-          ? '教师原图 · 对照检查线型与尺寸'
-          : {
-              逐线作图: '蓝色表示定位和投影辅助，红色表示当前轮廓。辅助线不描深。',
-              投影与分区: '蓝色标记投影依据，分区显示教师图中的对应线条。',
-              读图定位: '蓝框或定位线标出取值依据，按步骤对照原图。',
-              答案分区展示: '按当前视图或剖面分区显示，各区图线同时出现。',
-            }[q.plan.kind]
-        html += '<div class="minor">' + caption + '</div>'
-        if (q.warning)
-          html += '<div class="attention"><b>原图待核与提示</b><p>' + esc(q.warning) + '</p></div>'
-      } else if (staged(q.id)) html += '<div class="minor">按视图区显示教师答案。各区内的图线同时出现。</div>'
-      else if (q.layer) html += '<div class="minor">图层用于辅助观察，完整线型见教师答案。</div>'
+      const f = q.plan.frames[step]
+      html = `<div class="sub">${esc(q.plan.kind)}　${step + 1} / ${q.steps.length}</div>${teachingFrame()}`
+      if (!f.end)
+        html += '<div class="constructionKey"><span>本步</span><span>已完成</span><span>辅助</span></div>'
+      if (q.warning) html += '<div class="attention"><b>待核与提示</b><p>' + esc(q.warning) + '</p></div>'
     } else if (mode === 'guide' && g) {
       const info = g.slides[slide]
-      html = `<div class="sub">${guideLabel(g)}</div>${guideBody(g)}<div class="sep"></div>${file(g.file + '#page=' + info.page, '完整讲义 · 第 ' + info.page + ' 页')}${q.id === '33.4' ? file('ref/bend.pdf', '弯管局部视图补充讲义') : ''}`
+      html = `<div class="sub">${guideLabel(g)}</div><p class="minor">讲义的视图布局、已知线和原题可能不同。请按当前原题作图。</p>${guideBody(g)}<div class="sep"></div>${file(g.file + '#page=' + info.page, '完整讲义 · 第 ' + info.page + ' 页')}${q.id === '33.4' ? file('ref/bend.pdf', '弯管局部视图补充讲义') : ''}`
     } else if (mode === 'model') {
-      html = `<div class="heading">${esc(library.models[q.id].title)}</div><div class="note"><p>${esc(model)}</p></div>${detail('剖切与断面', '滑杆只改变单个切平面。实体断面显示实际截到的材料，作图时还需按题目处理肋、孔和剖后可见线。')}<div class="minor">拖动旋转，滚轮或双指缩放。模型用于理解结构，请按图中标注取尺寸。</div>`
+      const def = library.models[q.id]
+      html = `<div class="heading">${esc(def.title)}</div><div class="note"><p>${esc(model)}</p></div>${def.limits ? detail('建模依据', esc(def.limits)) : ''}${def.flat || def.drawing ? '' : detail('剖切与断面', '滑杆显示单个平面切到的材料。画剖视时，还要补出切面后面能看到的轮廓，并按规定处理肋和紧固件。')}<div class="minor">拖动旋转，滚轮或双指缩放。模型用于理解结构，请按图中标注取尺寸。</div>`
     } else if (mode === 'book' || mode === 'drawing') {
       const context = ['assembly', 'context'].includes(b.kind)
-      html = `<div class="sub">习题集答案 · PDF 第 ${mode === 'book' ? b.page : b.drawing} 页</div>${detail(b.confirmed ? (context ? '装配整体参照' : '图形对照') : '版本待核', b.note)}${detail('观察要点', q.steps[0][1])}`
+      html = `<div class="sub">习题集答案 · PDF 第 ${mode === 'book' ? b.page : b.drawing} 页</div>${detail(b.confirmed ? (context ? '装配整体参照' : '图形对照') : '版本待核', b.note)}${detail('观察要点', esc(q.steps[0]?.[1] || q.task))}`
     } else if (mode === 'answer') {
-      html = `<div class="heading">对照订正</div><p class="minor">${q.src} · ${q.size.join(' × ')} px</p>${q.warning ? '<div class="attention"><b>核对提示</b><p>' + q.warning + '</p></div>' : ''}${detail('最后一步', q.steps.at(-1)[1])}${B('step:0', '回看分步过程', 'layers', 'outline full')}${file(q.answer, '单独打开教师原图')}`
+      html = `<div class="heading">对照订正</div><p class="minor">${q.src} · ${q.size.join(' × ')} px</p>${q.warning ? '<div class="attention"><b>核对提示</b><p>' + q.warning + '</p></div>' : ''}${q.plan ? detail('核对重点', esc(q.plan.frames.at(-1).check || q.steps.at(-1)[1])) + B('mode:steps', '返回第 ' + (step + 1) + ' 步', 'layers', 'outline full') : ''}${file(q.answer, '单独打开教师原图')}`
     }
     if (['steps', 'answer', 'guide'].includes(mode))
       html += `<div class="attention"><b>易错点</b><p>${q.trap}</p></div>`
@@ -570,6 +586,7 @@ let zoom = 1,
   touches = new Map(),
   pinch,
   visiblePath,
+  detailView = null,
   originX = 0,
   originY = 0
 const statusBox = document.createElement('div')
@@ -594,14 +611,18 @@ function message(text, retry = false) {
 }
 function transform(restore = false) {
   if (!visiblePath || !currentInk || !vp.clientWidth || !vp.clientHeight) return
-  const saved = restore && readView(visiblePath)
+  const saved = restore && (detailView || readView(visiblePath))
   if (saved) zoom = saved.zoom
   scale = Math.min((vp.clientWidth - 24) / W, (vp.clientHeight - 20) / H) * zoom
   if (saved) {
     tx = saved.x * W * scale
     ty = saved.y * H * scale
   }
-  if (!restore) saveView(visiblePath, { zoom, x: tx / (W * scale), y: ty / (H * scale) })
+  if (!restore) {
+    const next = { zoom, x: tx / (W * scale), y: ty / (H * scale) }
+    if (detailView) detailView = next
+    else saveView(visiblePath, next)
+  }
   sheet.style.transform = `translate(${(vp.clientWidth - scale * W) / 2 + tx}px,${(vp.clientHeight - scale * H) / 2 + ty}px) scale(${scale})`
   if ($('#zoom')) $('#zoom').textContent = Math.round(zoom * 100) + '%'
 }
@@ -614,60 +635,22 @@ function mag(z, cx = vp.clientWidth / 2, cy = vp.clientHeight / 2) {
   transform()
 }
 function fit() {
+  detailView = null
   zoom = 1
   tx = ty = 0
   transform()
+  $('[data-go="detail"]')?.setAttribute('aria-pressed', 'false')
 }
-function layer() {
-  if (mode === 'steps' && step) {
-    if (staged(q.id)) return reveal(q, step)
-    const special = specific(q, step)
-    if (special) return special
-  }
-  const l = q.layer
-  if (!l || mode !== 'steps' || !step) return ''
-  let { rows, cols, w, h } = l,
-    last = step === q.steps.length - 1,
-    paths = '',
-    pieces = '',
-    red = last || step > 1
-  const line = (x, y, a, b) => `M${x},${y}L${a},${b}`
-  let x1 = cols[0][0],
-    x2 = cols.at(-1)[1],
-    y1 = rows[0][0],
-    y2 = rows.at(-1)[1]
-  if (!last) {
-    if (q.id === '17.3')
-      paths = line(229, 1186, 229, 187) + line(607, 1186, 607, 187) + line(418, 950, 418, 188)
-    else if (q.id === '17.2') paths = line(450, 372, 1300, 372) + line(450, 848, 1300, 848)
-    else if (q.id === '18.4')
-      paths =
-        line(229, 1257, 229, 280) +
-        line(521, 1257, 521, 280) +
-        line(87, 438, 1150, 438) +
-        line(87, 727, 1150, 727)
-    else if (q.id === '19.6') paths = [222, 306, 418, 510, 627].map((y) => line(430, y, 1470, y)).join('')
-    else if (/^19\.[12]\./.test(q.id))
-      paths = (l.xs.length ? l.xs : [x2]).map((x) => line(x, y1, x, h * 0.83)).join('')
-    else if (/^22\.[456]$/.test(q.id)) paths = l.xs.map((x) => line(x, y1, x, h * 0.79)).join('')
-    else if (!l.b)
-      pieces = `<rect x="${x1 - 9}" y="${y1 - 9}" width="${x2 - x1 + 18}" height="${y2 - y1 + 18}" stroke="#0c83ac" stroke-dasharray="10 8" stroke-width="2" fill="#1ba6ba" fill-opacity=".035"/>`
-  }
-  let clip = ''
-  if (red && !last) {
-    let byY = rows.length > cols.length,
-      groups = byY ? rows : cols
-    if (groups.length > 1) {
-      let to =
-        groups[
-          Math.min(groups.length - 2, Math.floor(((step - 1) * (groups.length - 1)) / (q.steps.length - 2)))
-        ][1] + 3
-      clip = `<clipPath id="reveal"><rect width="${byY ? w : to}" height="${byY ? to : h}"/></clipPath>`
-    } else if (!l.b && l.ys.length && l.ys.length < 16) {
-      clip = `<clipPath id="reveal">${l.ys.map((y) => `<rect y="${y - 5}" width="${w}" height="10"/>`).join('')}</clipPath>`
-    }
-  }
-  return `<svg viewBox="0 0 ${w} ${h}">${clip}${pieces}${l.b && !last ? `<image href="${l.b}" width="${w}" height="${h}"/>` : ''}<path d="${paths}" fill="none" stroke="#167fbd" stroke-opacity=".85" stroke-width="${Math.max(1.6, w / 720)}" stroke-dasharray="10 5"/>${red ? `<image href="${l.r}" width="${w}" height="${h}" ${clip ? 'clip-path="url(#reveal)"' : ''}/>` : ''}</svg>`
+function feature() {
+  if (!visiblePath || mode !== 'steps' || !currentInk) return null
+  const unit = Math.min((vp.clientWidth - 24) / W, (vp.clientHeight - 20) / H)
+  return featureView(sheet, vp, W * unit, H * unit)
+}
+function detailZoom() {
+  if (!detailView && !feature()) return
+  detailView = detailView ? null : feature()
+  transform(true)
+  tools()
 }
 function tools() {
   const icon = (go, k, t, c = '') => B(go, '', k, c, t),
@@ -693,6 +676,8 @@ function tools() {
     icon('undo', 'undo', '撤销 ⌘Z') +
     icon('clear', 'clear', '清除本图笔迹') +
     '</div><div class="toolGroup extras">' +
+    (feature() || detailView ? B('detail', detailView ? '返回' : '看本步', 'locate', 'mini link',
+      '放大本步，再点恢复原视野 Z', 'aria-pressed="' + !!detailView + '"') : '') +
     icon('full', 'full', '全屏 F11 / Esc') +
     (!activeExam && mode === 'q' && !blank ? B('blank', '方格纸', '', 'mini link') : '') +
     '</div>'
@@ -700,6 +685,7 @@ function tools() {
   transform(true)
 }
 async function stage() {
+  detailView = null
   dispose?.()
   dispose = null
   let id = ++epoch
@@ -719,6 +705,7 @@ async function stage() {
     b = q.book,
     e = activeExam,
     g = q.guide
+  const countdown = !mock && db.end ? '<b id="timer" class="timer"></b>' + B('stopTimer', '结束计时') : ''
   let src = q.question,
     ctxHtml = '',
     inkKey = q.id
@@ -726,27 +713,13 @@ async function stage() {
     src = e.images[idx]
     inkKey = (mock ? 'sim' + mock.start : review ? 'sim' + review.start : 'exam') + e.id + '-' + idx
     ctxHtml = `${e.hasAnswers ? '已含答案 · ' : ''}${e.sourcePage} ${e.images.map((v, i) => B('image:' + i, i ? '附图 ' + i : '题图', '', idx === i ? 'on' : 'outline')).join('')}`
-  } else if (mode === 'steps') {
-    ctxHtml =
-      sectionNav(step, q.steps.length) +
-      `<span class="lessonFlag">${lessonKind(q)}</span>${g ? B('mode:guide', guideLabel(g), 'book', 'link') : ''}`
-    if (q.plan && q.warning) ctxHtml += B('warning', '待核与提示', '', 'tag warm')
-    if (q.plan) {
-      if (q.plan.white || q.plan.frames[step].final) {
-        src = q.answer
-        if (q.type === 'photo' || q.question.startsWith('book/')) inkKey = q.id + '-answer'
-      }
-    } else if (staged(q.id) && step) {
-      src = q.answer
-      if (q.type === 'photo' || q.question.startsWith('book/')) inkKey = q.id + '-answer'
-    } else if ((!q.layer || /^9\.[3-8]$/.test(q.id)) && step === q.steps.length - 1) {
-      src = q.answer
-      inkKey += '-answer'
-    }
+  } else if (mode === 'steps' && q.plan) {
+    ctxHtml = constructionNav()
+    if (q.plan.blank) inkKey = q.id + '-construction'
   } else if (mode === 'guide' && g) {
     ctxHtml =
       sectionNav(slide, g.slides.length, 'slide') +
-      B('mode:steps', '返回步骤', 'left', 'outline') +
+      (q.plan ? B('mode:steps', '返回步骤', 'left', 'outline') : B('mode:q', '返回原题', 'left', 'outline')) +
       `<div class="readerInline">${guideBody(g)}</div>`
     src = g.slides[slide].image
     inkKey = src
@@ -756,26 +729,31 @@ async function stage() {
       mode === 'drawing'
         ? B('mode:answer', '返回教师答案', 'left', 'outline') + ' 习题集参考答案'
         : has && b.solid
-          ? B('mode:model', '可旋转模型', 'cube', mode === 'model' ? 'on' : 'outline') +
+          ? B('mode:model', modelLabel(q), 'cube', mode === 'model' ? 'on' : 'outline') +
             B('mode:solid', '静态立体图', 'layers', mode === 'book' ? 'on' : 'outline')
-          : '<span class="resourceLabel">' + (has ? '可旋转模型' : '静态立体图') + '</span>'
+          : '<span class="resourceLabel">' + (has ? modelLabel(q) : '静态立体图') + '</span>'
+    if (q.plan && returnToStep) ctxHtml += B('mode:steps', '返回第 ' + (step + 1) + ' 步', 'left', 'link')
     if (mode === 'model' && has) {
-      ctx.innerHTML = ctxHtml
+      ctx.innerHTML = ctxHtml + countdown
       sheet.style.display = 'none'
       $('#tools').innerHTML = B('full', '全屏', 'full')
       vp.insertAdjacentHTML('beforeend', '<div id="sheetModel"></div>')
       try {
         const viewId = 'camera.' + q.id
+        const guided = lessonCut !== null
         dispose = viewer.mount(
           $('#sheetModel'),
           q.id,
-          readView(viewId),
-          (v) => saveView(viewId, v),
+          lessonCut === null ? readView(viewId) : null,
+          (v) => {
+            if (!guided) saveView(viewId, v)
+          },
           () => {
             if (id !== epoch) return
             vp.querySelector('#sheetModel')?.remove()
             message('三维模型加载失败。请检查网络和浏览器的 WebGL 支持。', true)
           },
+          lessonCut,
         )
       } catch {
         vp.querySelector('#sheetModel')?.remove()
@@ -817,19 +795,14 @@ async function stage() {
       ctxHtml = '方格草稿 · 笔迹随题保存 ' + B('blank', '回到题图', 'left', 'outline')
     }
   }
-  if (!e && mode === 'steps')
-    ctxHtml += '<div class="microstep"><b>' + q.steps[step][0] + '　</b>' + q.steps[step][1] + '</div>'
-  if (!mock && db.end) ctxHtml += '<b id="timer" class="timer"></b>' + B('stopTimer', '结束计时')
-  ctx.innerHTML = ctxHtml
+  if (!e && mode === 'steps' && q.plan) ctxHtml += '<div class="microstep">' + teachingFrame() + '</div>'
+  ctx.innerHTML = ctxHtml + countdown
   if (!src) return message('本题暂无可用图纸。')
   const planned = !e && mode === 'steps' && q.plan
-  const frame = planned
-    ? q.plan.white && !q.plan.frames[step].final
-    : !e && mode === 'steps' && staged(q.id) && step
+  const frame = planned && q.plan.blank
   const markup = planned
-    ? renderPlan(q, step)
-    : (frame && /^4[45]\./.test(q.id) ? '<img src="' + q.question + '">' : '') +
-      (!e && mode === 'steps' && (frame || src !== q.answer) ? layer() : '')
+    ? renderConstruction(q.plan, step, helpers)
+    : !e && mode === 'q' && !blank && src === q.question ? renderGiven(q.plan) : ''
   let overlay = markup,
     actualURL
   const loader = setTimeout(() => {
@@ -867,8 +840,8 @@ async function stage() {
   img.onload = () => {
     stop()
     if (id !== epoch) return
-    W = img.naturalWidth
-    H = img.naturalHeight
+    W = frame ? q.plan.space[0] : img.naturalWidth
+    H = frame ? q.plan.space[1] : img.naturalHeight
     sheet.style.cssText = `width:${W}px;height:${H}px`
     originX = originY = 0
     if (!e && mode === 'guide') {
@@ -1027,7 +1000,7 @@ function stats() {
     ]
       .map(([t, n]) => `<div class="form"><small>${t}</small><div class="big">${n}</div></div>`)
       .join('')}</div>
- <div class="library">${B('filter:new', '未学', '', 'outline') + B('filter:doing', '学习中', '', 'outline') + B('filter:mastered', '已掌握', 'check', 'outline') + B('filter:wrong', '错题本', 'redo', 'link') + B('filter:fav', '我的收藏', 'heart', 'link') + B('filter:watch', '待核与提示', 'help', 'outline') + B('filter:model', '可旋转模型', 'cube', 'outline') + B('filter:guide', '分步图解', 'book', 'outline')}</div>
+ <div class="library">${B('filter:new', '未学', '', 'outline') + B('filter:doing', '学习中', '', 'outline') + B('filter:mastered', '已掌握', 'check', 'outline') + B('filter:wrong', '错题本', 'redo', 'link') + B('filter:fav', '我的收藏', 'heart', 'link') + B('filter:watch', '待核与提示', 'help', 'outline') + B('filter:model', '可旋转模型', 'cube', 'outline') + B('filter:built', '逐步讲解', 'layers', 'outline') + B('filter:guide', '参考讲义', 'book', 'outline')}</div>
  ${chapters
    .map(([c], j) => {
      let a = items.filter((o) => o.ch === j + 1)
@@ -1137,6 +1110,7 @@ function help() {
       ['空格 / A', '答案与原题'],
       ['1 / 2 / 3 / 4', '原题、立体、步骤、答案'],
       ['[ / ]', '上一步、下一步'],
+      ['Z', '放大当前步骤 / 返回'],
       ['P / L / C / V', '画笔、直线、圆、平移'],
       ['⌘Z', '撤销一笔'],
       ['F / R', '收藏、随机抽题'],
@@ -1176,7 +1150,7 @@ async function printPages(a) {
       (i.images || [i.question])
         .map(
           (src, j) =>
-            `<section class="printpage"><h2>${i.paper ? paper(i.paper).name + ' · 第 ' + i.no + ' 题' : i.id + ' · ' + types[i.type]} ${j ? '附图' : ''}</h2><p>${i.task}</p><img src="${resolved.get(src)}"><small>同济 · 机械制图（卓）　按尺寸数值作图，页面缩放不保证比例。</small></section>`,
+            `<section class="printpage"><h2>${i.paper ? paper(i.paper).name + ' · 第 ' + i.no + ' 题' : i.id + ' · ' + types[i.type]} ${j ? '附图' : ''}</h2><p>${esc(i.task || "")}</p><div class="printDrawing"><img src="${resolved.get(src)}">${renderGiven(i.plan)}</div><small>同济 · 机械制图（卓）　按尺寸数值作图，页面缩放不保证比例。</small></section>`,
         )
         .join(''),
     )
@@ -1195,6 +1169,9 @@ function changeState(n) {
   toast(tags[n])
 }
 function stepTo(n, slideMode = false) {
+  if (slideMode ? !q.guide : !q.plan) return
+  tab = 'learn'
+  helpers = true
   const max = slideMode ? q.guide.slides.length : q.steps.length
   if (n >= max) return setmode('answer')
   if (slideMode) slide = Math.max(n, 0)
@@ -1284,6 +1261,16 @@ function action(a, k, el) {
     case 'chapter':
       reset()
       go(items.find((i) => i.ch === +k).id)
+      break
+    case 'helpers':
+      helpers = !helpers
+      stage()
+      break
+    case 'showcut':
+      if (mode === 'steps' && q.plan && viewer?.models[q.id]) {
+        lessonCut = q.plan.frames[step].cut
+        setmode('model')
+      }
       break
     case 'mode':
       if (k === 'steps' && mode === 'guide' && el?.closest('#modes')) return
@@ -1429,7 +1416,10 @@ function action(a, k, el) {
     case 'limit':
       db.end = Date.now() + 60000 * Number(k)
       save()
-      setmode('q')
+      if (mode === 'q' && !blank) {
+        stage()
+        clock()
+      } else setmode('q')
       break
     case 'stopTimer':
       delete db.end
@@ -1455,7 +1445,13 @@ function action(a, k, el) {
       mag(zoom / 1.25)
       break
     case 'fit':
-      fit()
+      if (currentInk) {
+        fit()
+        tools()
+      } else $('#sheetModel [data-mx=fit]')?.click()
+      break
+    case 'detail':
+      detailZoom()
       break
     case 'undo':
       db.ink[currentInk]?.pop()
@@ -1596,6 +1592,7 @@ document.addEventListener('change', (e) => {
     sort = t.value
     catalog()
   }
+  if (t.id === 'stepIndex') stepTo(+t.value)
   if (t.id === 'state') changeState(+t.value)
   if (t.id === 'inkcolor') color = t.value
 })
@@ -1629,6 +1626,7 @@ document.onkeydown = (e) => {
           '=': 'plus',
           '-': 'minus',
           0: 'fit',
+          z: 'detail',
           1: 'mode:q',
           2: 'mode:book',
           3: mode === 'guide' ? 'mode:guide' : 'mode:steps',
@@ -1661,5 +1659,21 @@ if (mock) {
   tab = 'links'
   mode = 'exam'
 }
-setInterval(clock, 1000)
+function fromLink(){
+ if(mock)return false
+ const address=new URLSearchParams(location.hash.slice(1))
+ const item=get(address.get('q'))
+ if(!item)return false
+ q=item;activeExam=null;open=q.ch;step=slide=idx=0;tab='learn';mode='q';blank=false
+ sort='ch';filter=search='';group=null;lessonCut=null;returnToStep=false;helpers=true
+ const n=Number(address.get('step'))
+ if(q.plan&&Number.isInteger(n)&&n>=1&&n<=q.steps.length){step=n-1;mode='steps'}
+ else if(address.get('view')==='model'&&viewer?.models[q.id])mode='model'
+ else if(address.get('view')==='answer')mode='answer'
+ hidePanel()
+ return true
+}
+window.addEventListener('hashchange',()=>{if(fromLink())render(true)})
+setInterval(clock,1000)
+fromLink()
 render(true)
